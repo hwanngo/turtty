@@ -1,0 +1,19 @@
+# Local notes, specs, plans and decisions
+.workbench/
+docs/superpowers/
+
+# Build output
+target/
+node_modules/
+dist/
+.wrangler/
+
+# Secrets and local state
+.env
+.env.*
+!.env.example
+.dev.vars
+*.sqlite
+*.sqlite-*
+
+.DS_Store

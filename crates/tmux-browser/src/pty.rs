@@ -1,0 +1,161 @@
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+
+use protocol::TermSize;
+use pty_process::{OwnedReadPty, OwnedWritePty, Size};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    process::Child,
+    sync::{Semaphore, mpsc},
+};
+
+use crate::backend::AttachCommand;
+
+const READ_CHUNK: usize = 8 * 1024;
+/// Input waiting for a program that is not reading, per attachment.
+const MAX_QUEUED_INPUT: usize = 1024 * 1024;
+
+#[derive(Debug)]
+pub enum PtyEvent {
+    Output { epoch: String, bytes: Vec<u8> },
+    Exited { epoch: String },
+}
+
+enum Command {
+    Input(Vec<u8>),
+    Resize(TermSize),
+}
+
+/// One attached client process. Dropping it ends the client, never the session behind it.
+pub struct PtyClient {
+    pid: u32,
+    commands: mpsc::UnboundedSender<Command>,
+    queued: Arc<AtomicUsize>,
+    /// Bytes the reader may still produce. The engine returns credit as output is acknowledged.
+    credit: Arc<Semaphore>,
+    reader: tokio::task::JoinHandle<()>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct InputOverflow;
+
+impl PtyClient {
+    pub fn spawn(
+        attach: &AttachCommand,
+        size: TermSize,
+        epoch: String,
+        buffer: usize,
+        events: mpsc::Sender<PtyEvent>,
+    ) -> Result<Self, pty_process::Error> {
+        let (pty, pts) = pty_process::open()?;
+        pty.resize(to_size(size))?;
+        let mut command = pty_process::Command::new(&attach.program)
+            .args(&attach.args)
+            .env("TERM", "xterm-256color")
+            .env("COLORTERM", "truecolor")
+            .kill_on_drop(true);
+        for name in ["TMUX", "TMUX_PANE", "HERDR_SESSION", "HERDR_SOCKET_PATH", "HERDR_PANE_ID"] {
+            command = command.env_remove(name);
+        }
+        let child = command.spawn(pts)?;
+        let pid = child.id().unwrap_or_default();
+        let (read, write) = pty.into_split();
+        let (commands, command_rx) = mpsc::unbounded_channel();
+        let queued = Arc::new(AtomicUsize::new(0));
+        let credit = Arc::new(Semaphore::new(buffer.max(READ_CHUNK)));
+        tokio::spawn(write_loop(write, command_rx, queued.clone()));
+        let reader = tokio::spawn(read_loop(read, child, credit.clone(), epoch, events));
+        Ok(Self { pid, commands, queued, credit, reader })
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    pub fn input(&self, bytes: Vec<u8>) -> Result<(), InputOverflow> {
+        if self.queued.load(Ordering::Relaxed) + bytes.len() > MAX_QUEUED_INPUT {
+            return Err(InputOverflow);
+        }
+        self.queued.fetch_add(bytes.len(), Ordering::Relaxed);
+        // A closed channel means the client has exited, which the reader reports.
+        let _ = self.commands.send(Command::Input(bytes));
+        Ok(())
+    }
+
+    pub fn resize(&self, size: TermSize) {
+        let _ = self.commands.send(Command::Resize(size));
+    }
+
+    pub fn return_credit(&self, bytes: usize) {
+        self.credit.add_permits(bytes);
+    }
+}
+
+impl Drop for PtyClient {
+    fn drop(&mut self) {
+        // Drops the child (killing the client) and the read half; the write half follows when
+        // `commands` closes.
+        self.reader.abort();
+    }
+}
+
+fn to_size(size: TermSize) -> Size {
+    let size = size.clamped();
+    Size::new(size.rows, size.cols)
+}
+
+async fn read_loop(
+    mut pty: OwnedReadPty,
+    mut child: Child,
+    credit: Arc<Semaphore>,
+    epoch: String,
+    events: mpsc::Sender<PtyEvent>,
+) {
+    let mut buffer = vec![0; READ_CHUNK];
+    loop {
+        let Ok(permit) = credit.acquire_many(READ_CHUNK as u32).await else { break };
+        permit.forget();
+        // Linux reports EIO, macOS end of file, once the client side has closed.
+        let read = match pty.read(&mut buffer).await {
+            Ok(0) | Err(_) => break,
+            Ok(read) => read,
+        };
+        credit.add_permits(READ_CHUNK - read);
+        let event = PtyEvent::Output { epoch: epoch.clone(), bytes: buffer[..read].to_vec() };
+        if events.send(event).await.is_err() {
+            return;
+        }
+    }
+    let _ = child.kill().await;
+    let _ = events.send(PtyEvent::Exited { epoch }).await;
+}
+
+async fn write_loop(
+    mut pty: OwnedWritePty,
+    mut commands: mpsc::UnboundedReceiver<Command>,
+    queued: Arc<AtomicUsize>,
+) {
+    let mut pending: Vec<u8> = Vec::new();
+    loop {
+        tokio::select! {
+            command = commands.recv() => match command {
+                Some(Command::Input(bytes)) => pending.extend(bytes),
+                Some(Command::Resize(size)) => {
+                    if let Err(error) = pty.resize(to_size(size)) {
+                        tracing::debug!(%error, "resize failed");
+                    }
+                }
+                None => return,
+            },
+            written = pty.write(&pending), if !pending.is_empty() => match written {
+                Ok(written) => {
+                    pending.drain(..written);
+                    queued.fetch_sub(written, Ordering::Relaxed);
+                }
+                Err(_) => return,
+            },
+        }
+    }
+}
