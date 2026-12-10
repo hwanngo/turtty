@@ -1,0 +1,10 @@
+//! The direct hub: `hub-core` on SQLite, served by this process together with the web app.
+
+mod database;
+mod http;
+mod rooms;
+mod server;
+
+pub use database::{OpenError, Sqlite};
+pub use rooms::Rooms;
+pub use server::{Config, ServeError, Server, Tls};

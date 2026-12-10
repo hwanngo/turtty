@@ -1,0 +1,350 @@
+//! Black-box tests for a hub, run unchanged against the direct hub and the Cloudflare hub.
+//!
+//! They use only public endpoints, so passing them on both hubs shows that the two behave alike.
+
+mod client;
+mod passkey;
+
+use std::time::Duration;
+
+use protocol::{
+    BrowserMessage, ErrorCode, Frame, FrameKind, HubMessage, MachineMessage, Role, ServiceMessage, close,
+};
+use serde_json::{Value, json};
+
+pub use client::{Browser, Encode, Machine, Socket};
+pub use passkey::{Fault, Passkey};
+
+/// Runs everything against a freshly created hub at `origin`.
+pub async fn run(origin: &str, setup_code: &str) {
+    let (mut owner, passkey) = first_owner(origin, setup_code).await;
+    passkey_faults(origin, &mut owner, &passkey).await;
+    request_forgery(origin, &owner).await;
+    let machine = pairing(origin, &owner).await;
+    relaying(&owner, &machine).await;
+    sharing(origin, &owner, &machine).await;
+    let owner = additional_passkeys(origin, owner).await;
+    replacement(&owner, &machine).await;
+    removal(&owner, &machine).await;
+    headers(origin).await;
+    guessing(origin).await;
+}
+
+async fn first_owner(origin: &str, setup_code: &str) -> (Browser, Passkey) {
+    let mut browser = Browser::new(origin);
+    let (_, state) = browser.get("state").await;
+    assert_eq!((&state["setup_required"], &state["user"]), (&json!(true), &Value::Null));
+    assert_eq!(browser.get("machines").await.0, 401);
+
+    let (status, _) = browser.post("register/start", json!({ "code": "WRONG", "name": "Owner" })).await;
+    assert_eq!(status, 400);
+    for fault in [Fault::WrongOrigin, Fault::WrongRelyingParty, Fault::WrongChallenge, Fault::NotVerified] {
+        let refused = browser.register(setup_code, "Owner", fault).await.err();
+        assert_eq!(refused, Some(400), "{fault:?} at registration");
+    }
+    // People retype codes in lower case and with separators.
+    let typed = format!(" {}-{} ", &setup_code[..5].to_lowercase(), &setup_code[5..]);
+    let passkey = browser.register(&typed, "Owner", Fault::None).await.expect("setup succeeds");
+    let (_, state) = browser.get("state").await;
+    assert_eq!((&state["setup_required"], &state["user"]["name"]), (&json!(false), &json!("Owner")));
+    assert_eq!(state["user"]["is_admin"], json!(true));
+
+    let again = Browser::new(origin).register(setup_code, "Second", Fault::None).await.err();
+    assert_eq!(again, Some(400), "a setup code works once");
+    (browser, passkey)
+}
+
+async fn passkey_faults(origin: &str, owner: &mut Browser, passkey: &Passkey) {
+    let faults = [
+        Fault::WrongOrigin,
+        Fault::WrongRelyingParty,
+        Fault::WrongChallenge,
+        Fault::NotVerified,
+        Fault::BadSignature,
+    ];
+    for fault in faults {
+        assert_eq!(Browser::new(origin).login(passkey, fault).await, 400, "{fault:?} at sign-in");
+    }
+    let (_, credential) = {
+        let (_, options) = owner.submit("login/start", json!({})).await;
+        let answer = passkey.get(&options, origin, Fault::None);
+        (owner.submit("login/finish", answer.clone()).await, answer)
+    };
+    assert_eq!(owner.submit("login/finish", credential).await.0, 400, "a challenge is answered once");
+
+    // An answer to somebody else's challenge.
+    let (mut one, mut two) = (Browser::new(origin), Browser::new(origin));
+    let (_, options) = one.submit("login/start", json!({})).await;
+    two.submit("login/start", json!({})).await;
+    assert_eq!(two.submit("login/finish", passkey.get(&options, origin, Fault::None)).await.0, 400);
+
+    // Signing out ends only that browser.
+    assert_eq!(one.login(passkey, Fault::None).await, 200);
+    assert_eq!(one.get("machines").await.0, 200);
+    let stolen = one.clone();
+    assert_eq!(one.post("logout", json!({})).await.0, 200);
+    assert_eq!(stolen.get("machines").await.0, 401, "the old cookie is dead");
+    assert_eq!(owner.get("machines").await.0, 200);
+}
+
+async fn request_forgery(origin: &str, owner: &Browser) {
+    let mut forged = owner.clone();
+    for foreign in [Some("https://evil.example"), Some("null"), None] {
+        forged.origin = foreign.map(str::to_owned);
+        assert_eq!(forged.post("codes", json!({ "kind": "pair" })).await.0, 403, "{foreign:?}");
+        assert_eq!(forged.post("logout", json!({})).await.0, 403, "{foreign:?}");
+    }
+    assert_eq!(Browser::new(origin).get("state/../machines").await.0, 401);
+}
+
+async fn pairing(origin: &str, owner: &Browser) -> Machine {
+    let code = owner.code(json!({ "kind": "pair" })).await;
+    let refused = Browser::new(origin).register(&code, "Thief", Fault::None).await.err();
+    assert_eq!(refused, Some(400), "a pairing code does not sign anyone in");
+    let machine = Machine::pair(origin, &code).await.expect("pairing succeeds");
+    assert!(Machine::pair(origin, &code).await.is_err(), "a pairing code works once");
+
+    let (_, list) = owner.get("machines").await;
+    assert_eq!((&list[0]["online"], &list[0]["role"]), (&json!(false), &json!("owner")));
+    assert_eq!(list[0]["fingerprint"].as_str().unwrap().len(), 23);
+
+    let impostor = Machine { id: machine.id.clone(), ..Machine::unpaired(origin) };
+    assert!(impostor.connect().await.is_err(), "the wrong key is refused");
+    let unknown = Machine::unpaired(origin);
+    assert!(unknown.connect().await.is_err(), "an unknown machine is refused");
+    let elsewhere = Machine { signs_for: "https://other-hub.example".into(), ..machine.clone() };
+    assert!(elsewhere.connect().await.is_err(), "a signature for another hub is refused");
+    machine
+}
+
+fn output(channel: u32, offset: u64, payload: &[u8]) -> Frame {
+    Frame { kind: FrameKind::Output, channel, offset, payload: payload.to_vec() }
+}
+
+fn input(channel: u32, payload: &[u8]) -> Frame {
+    Frame { kind: FrameKind::Input, channel, offset: 0, payload: payload.to_vec() }
+}
+
+async fn relaying(owner: &Browser, machine: &Machine) {
+    let path = format!("/ws/machines/{}", machine.id);
+    let mut forged = owner.clone();
+    forged.origin = Some("https://evil.example".into());
+    assert_eq!(forged.socket(&path).await.err(), Some(403));
+    assert_eq!(Browser::new(&owner.base).socket(&path).await.err(), Some(401));
+    assert_eq!(owner.socket("/ws/machines/unknown").await.err(), Some(404));
+
+    // The browser arrives first and learns when the machine appears.
+    let mut browser = owner.socket(&path).await.expect("the owner may connect");
+    assert_eq!(
+        browser.message().await,
+        ServiceMessage::MachineStatus { online: false, role: Role::Operator }
+    );
+    browser.send(&BrowserMessage::ListSessions { request_id: 7 }).await;
+    let ServiceMessage::Error { request_id: Some(7), code: ErrorCode::MachineOffline, .. } =
+        browser.message().await
+    else {
+        panic!("expected an offline error")
+    };
+    let mut service = machine.connect().await.expect("the machine connects");
+    assert_eq!(browser.message().await, ServiceMessage::MachineStatus { online: true, role: Role::Operator });
+    assert_eq!(owner.get("machines").await.1[0]["online"], json!(true));
+
+    browser.send(&BrowserMessage::ListSessions { request_id: 8 }).await;
+    let (channel, role, body) = service.request().await;
+    assert_eq!((role, body), (Role::Operator, BrowserMessage::ListSessions { request_id: 8 }));
+    let body = ServiceMessage::Closed { request_id: 8 };
+    service.send(&MachineMessage::Event { channel, body: body.clone() }).await;
+    assert_eq!(browser.message().await, body);
+
+    // A second browser on the same machine sees only its own traffic.
+    let mut other = owner.socket(&path).await.unwrap();
+    other.message().await;
+    other.send_frame(&input(channel, b"typed")).await;
+    let typed = service.frame().await;
+    assert_eq!(typed.payload, b"typed");
+    assert_ne!(typed.channel, channel, "a browser cannot pick its channel");
+    service.send_frame(&output(channel, 5, b"hello")).await;
+    assert_eq!(browser.frame().await, output(0, 5, b"hello"));
+    service.send_frame(&output(typed.channel, 0, b"other")).await;
+    assert_eq!(other.frame().await.payload, b"other");
+
+    for socket in [&mut browser, &mut service] {
+        socket.text("ping").await;
+        assert_eq!(socket.next_text().await, "pong");
+    }
+
+    drop(other);
+    let (left, _, body) = service.request().await;
+    assert_eq!((left, body), (typed.channel, BrowserMessage::Detach));
+
+    browser.text("not json").await;
+    assert_eq!(browser.closed().await, close::PROTOCOL);
+    let mut browser = owner.socket(&path).await.unwrap();
+    browser.message().await;
+    drop(service);
+    assert_eq!(
+        browser.message().await,
+        ServiceMessage::MachineStatus { online: false, role: Role::Operator }
+    );
+}
+
+async fn sharing(origin: &str, owner: &Browser, machine: &Machine) {
+    let path = format!("/ws/machines/{}", machine.id);
+    let members = format!("machines/{}/members", machine.id);
+    let invite = json!({ "kind": "invite", "machine_id": machine.id, "role": "viewer" });
+    let code = owner.code(invite.clone()).await;
+    let mut guest = Browser::new(origin);
+    let (_, details) = guest.post("invites/inspect", json!({ "code": code })).await;
+    assert_eq!((&details["inviter"], &details["role"]), (&json!("Owner"), &json!("viewer")));
+    assert_eq!(guest.register(&code, "owner", Fault::None).await.err(), Some(409), "names are unique");
+    guest.register(&code, "Guest", Fault::None).await.expect("the invitation creates an account");
+
+    let mut service = machine.connect().await.unwrap();
+    let (_, list) = guest.get("machines").await;
+    assert_eq!((&list[0]["role"], &list[0]["owner"]), (&json!("viewer"), &json!("Owner")));
+    let mut socket = guest.socket(&path).await.expect("a viewer may watch");
+    assert_eq!(socket.message().await, ServiceMessage::MachineStatus { online: true, role: Role::Viewer });
+    socket.send_frame(&input(0, b"rm -rf /\r")).await;
+    let ServiceMessage::Error { code: ErrorCode::Forbidden, .. } = socket.message().await else {
+        panic!("a viewer typed")
+    };
+    let forbidden = BrowserMessage::CreateSession { request_id: 1, preset: "tmux".into(), name: "x".into() };
+    socket.send(&forbidden).await;
+    let ServiceMessage::Error { code: ErrorCode::Forbidden, .. } = socket.message().await else {
+        panic!("a viewer created a session")
+    };
+    socket.send(&BrowserMessage::ListSessions { request_id: 2 }).await;
+    let (_, role, body) = service.request().await;
+    let expected = (Role::Viewer, BrowserMessage::ListSessions { request_id: 2 });
+    assert_eq!((role, body), expected, "nothing the viewer was refused reached the machine");
+
+    // Only the owner manages the machine.
+    let machine_path = format!("machines/{}", machine.id);
+    assert_eq!(guest.patch(&machine_path, json!({ "name": "mine" })).await.0, 403);
+    assert_eq!(guest.delete(&machine_path).await.0, 403);
+    assert_eq!(guest.get(&members).await.0, 403);
+    assert_eq!(guest.post("codes", invite).await.0, 403);
+    assert_eq!(guest.post("codes", json!({ "kind": "invite" })).await.0, 403, "only admins invite accounts");
+    assert_eq!(guest.post("codes", json!({ "kind": "setup" })).await.0, 403);
+    assert_eq!(guest.get("users").await.0, 403);
+
+    // A role change closes open sockets, and the next one has the new role.
+    let (_, list) = owner.get(&members).await;
+    let guest_path = format!("{members}/{}", list[0]["id"].as_str().unwrap());
+    assert_eq!(owner.patch(&guest_path, json!({ "role": "operator" })).await.0, 200);
+    assert_eq!(socket.closed().await, close::REVOKED);
+    let mut socket = guest.socket(&path).await.unwrap();
+    assert_eq!(socket.message().await, ServiceMessage::MachineStatus { online: true, role: Role::Operator });
+
+    // Signing out closes that browser's sockets, and nobody else's.
+    let mut owner_socket = owner.socket(&path).await.unwrap();
+    owner_socket.message().await;
+    assert_eq!(guest.delete(&guest_path).await.0, 200, "a member may leave");
+    assert_eq!(socket.closed().await, close::REVOKED);
+    assert_eq!(guest.socket(&path).await.err(), Some(404));
+    owner_socket.text("ping").await;
+    assert_eq!(owner_socket.next_text().await, "pong");
+
+    // An existing account joins through a link too.
+    let code = owner.code(json!({ "kind": "invite", "machine_id": machine.id, "role": "operator" })).await;
+    assert_eq!(owner.post("invites/accept", json!({ "code": code })).await.0, 409);
+    assert_eq!(guest.post("invites/accept", json!({ "code": code })).await.0, 200);
+    assert_eq!(guest.post("invites/accept", json!({ "code": code })).await.0, 400);
+    let mut socket = guest.socket(&path).await.unwrap();
+    socket.message().await;
+    assert_eq!(guest.post("logout", json!({})).await.0, 200);
+    assert_eq!(socket.closed().await, close::REVOKED);
+
+    // Removing an account removes its access.
+    let (_, users) = owner.get("users").await;
+    let id = |name: &str| {
+        let user = users.as_array().unwrap().iter().find(|u| u["name"] == name).unwrap();
+        format!("users/{}", user["id"].as_str().unwrap())
+    };
+    assert_eq!(owner.delete(&id("Owner")).await.0, 409);
+    assert_eq!(owner.delete(&id("Guest")).await.0, 200);
+    assert_eq!(owner.get(&members).await.1, json!([]));
+}
+
+async fn additional_passkeys(origin: &str, owner: Browser) -> Browser {
+    let (_, account) = owner.get("account").await;
+    let first = format!("passkeys/{}", account["passkeys"][0]["id"].as_str().unwrap());
+    assert_eq!(owner.delete(&first).await.0, 409, "the last passkey stays");
+
+    let code = owner.code(json!({ "kind": "device" })).await;
+    let mut phone = Browser::new(origin);
+    let passkey = phone.register(&code, "ignored", Fault::None).await.expect("a device code adds a passkey");
+    assert_eq!(phone.get("state").await.1["user"]["name"], json!("Owner"));
+    assert_eq!(phone.get("account").await.1["passkeys"].as_array().unwrap().len(), 2);
+
+    assert_eq!(phone.delete(&first).await.0, 200);
+    assert_eq!(owner.get("machines").await.0, 401, "sessions of a removed passkey end");
+    assert_eq!(phone.login(&passkey, Fault::None).await, 200);
+    phone
+}
+
+async fn replacement(owner: &Browser, machine: &Machine) {
+    let mut old = machine.connect().await.unwrap();
+    let mut browser = owner.socket(&format!("/ws/machines/{}", machine.id)).await.unwrap();
+    browser.message().await;
+    let mut new = machine.connect().await.unwrap();
+    assert_eq!(old.closed().await, close::REPLACED);
+    // The new connection is announced, and the old one's departure does not mark it offline.
+    assert_eq!(browser.message().await, ServiceMessage::MachineStatus { online: true, role: Role::Operator });
+    browser.send(&BrowserMessage::ListSessions { request_id: 1 }).await;
+    assert_eq!(new.request().await.2, BrowserMessage::ListSessions { request_id: 1 });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(owner.get("machines").await.1[0]["online"], json!(true));
+}
+
+async fn removal(owner: &Browser, machine: &Machine) {
+    let mut service = machine.connect().await.unwrap();
+    let mut browser = owner.socket(&format!("/ws/machines/{}", machine.id)).await.unwrap();
+    browser.message().await;
+    let path = format!("machines/{}", machine.id);
+    assert_eq!(owner.patch(&path, json!({ "name": "a\u{202e}b" })).await.0, 400);
+    assert_eq!(owner.patch(&path, json!({ "name": "Studio" })).await.0, 200);
+    assert_eq!(owner.get("machines").await.1[0]["name"], json!("Studio"));
+    assert_eq!(owner.delete(&path).await.0, 200);
+    assert_eq!(service.closed().await, close::REVOKED);
+    assert_eq!(browser.closed().await, close::REVOKED);
+    assert!(machine.connect().await.is_err(), "a removed machine cannot return");
+
+    let (_, audit) = owner.get("audit").await;
+    let actions: Vec<_> = audit.as_array().unwrap().iter().map(|e| e["action"].as_str().unwrap()).collect();
+    for action in ["remove_machine", "add_passkey", "sign_in"] {
+        assert!(actions.contains(&action), "{action} missing from {actions:?}");
+    }
+}
+
+async fn headers(origin: &str) {
+    for path in ["/", "/api/state"] {
+        let response = reqwest::get(format!("{origin}{path}")).await.unwrap();
+        let header = |name: &str| response.headers()[name].to_str().unwrap().to_owned();
+        let csp = header("content-security-policy");
+        assert!(
+            csp.contains("default-src 'none'") && csp.contains("frame-ancestors 'none'"),
+            "{path}: {csp}"
+        );
+        assert_eq!(header("x-content-type-options"), "nosniff", "{path}");
+        assert_eq!(header("referrer-policy"), "no-referrer", "{path}");
+    }
+}
+
+/// Runs last, because it exhausts this address's allowance.
+async fn guessing(origin: &str) {
+    let browser = Browser::new(origin);
+    let mut statuses = Vec::new();
+    for _ in 0..12 {
+        statuses.push(browser.post("register/start", json!({ "code": "GUESS", "name": "x" })).await.0);
+    }
+    assert_eq!(statuses.last(), Some(&429), "{statuses:?}");
+}
+
+/// Hubs relay these between a machine and a browser; exposed for the load test.
+pub fn request_of(message: HubMessage) -> (u32, Role, BrowserMessage) {
+    match message {
+        HubMessage::Request { channel, role, body, .. } => (channel, role, body),
+        other => panic!("unexpected {other:?}"),
+    }
+}

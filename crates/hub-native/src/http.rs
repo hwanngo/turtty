@@ -1,0 +1,296 @@
+use std::{
+    net::SocketAddr,
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use axum::{
+    Router,
+    body::{Body, Bytes},
+    extract::{
+        ConnectInfo, DefaultBodyLimit, Path, State, WebSocketUpgrade,
+        ws::{CloseFrame, Message, WebSocket},
+    },
+    http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
+    response::{IntoResponse, Response},
+    routing::{any, get},
+};
+use hub_core::{Grant, Hub, MachineChallenge, relay};
+use protocol::{HubMessage, PING, PONG, close};
+use rust_embed::RustEmbed;
+use tokio::sync::watch;
+
+use crate::{
+    Rooms, Sqlite,
+    rooms::{Outbox, Peer, size},
+};
+
+pub type App = Arc<Hub<Sqlite, Rooms>>;
+
+const MAX_BODY: usize = 64 * 1024;
+/// Both kinds of peer ping every 25 seconds, so this allows two misses.
+const SILENCE: Duration = Duration::from_secs(70);
+
+/// The built web app. It may be absent in development, where Vite serves it instead.
+#[derive(RustEmbed)]
+#[folder = "../../web/dist"]
+#[allow_missing = true]
+struct Assets;
+
+pub fn router(hub: App) -> Router {
+    let csp = hub_core::content_security_policy(hub.origin());
+    let csp = HeaderValue::from_str(&csp).expect("an origin is a valid header value");
+    Router::new()
+        .route("/healthz", get(|| async { "ok" }))
+        .route("/api/{*path}", any(api))
+        .route("/ws/machines/{id}", get(browser_socket))
+        .route("/ws/agent/{id}", get(machine_socket))
+        .fallback(get(asset))
+        .layer(DefaultBodyLimit::max(MAX_BODY))
+        .layer(axum::middleware::map_response(move |mut response: Response| {
+            let headers = response.headers_mut();
+            headers.insert(header::CONTENT_SECURITY_POLICY, csp.clone());
+            for (name, value) in hub_core::SECURITY_HEADERS {
+                headers.insert(*name, HeaderValue::from_static(value));
+            }
+            std::future::ready(response)
+        }))
+        .with_state(hub)
+}
+
+pub fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs() as i64)
+}
+
+fn request(
+    method: hub_core::Method,
+    path: &str,
+    headers: &HeaderMap,
+    client: SocketAddr,
+    body: Vec<u8>,
+) -> hub_core::Request {
+    let text = |name| headers.get(name).and_then(|v: &HeaderValue| v.to_str().ok()).map(str::to_owned);
+    hub_core::Request {
+        method,
+        path: path.to_owned(),
+        origin: text(header::ORIGIN),
+        cookie: text(header::COOKIE),
+        body,
+        // Forwarding headers are not trusted: behind a proxy, everyone shares one allowance.
+        client: client.ip().to_string(),
+        now: now(),
+    }
+}
+
+fn respond(response: hub_core::Response) -> Response {
+    let mut out = (
+        StatusCode::from_u16(response.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+        [(header::CONTENT_TYPE, "application/json"), (header::CACHE_CONTROL, "no-store")],
+        response.body,
+    )
+        .into_response();
+    for cookie in response.set_cookies {
+        if let Ok(value) = HeaderValue::from_str(&cookie) {
+            out.headers_mut().append(header::SET_COOKIE, value);
+        }
+    }
+    out
+}
+
+async fn api(
+    State(hub): State<App>,
+    ConnectInfo(client): ConnectInfo<SocketAddr>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let method = match method {
+        Method::GET => hub_core::Method::Get,
+        Method::POST => hub_core::Method::Post,
+        Method::PATCH => hub_core::Method::Patch,
+        Method::DELETE => hub_core::Method::Delete,
+        _ => return StatusCode::METHOD_NOT_ALLOWED.into_response(),
+    };
+    respond(hub.handle(&request(method, uri.path(), &headers, client, body.into())).await)
+}
+
+async fn asset(uri: Uri) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    // Unknown paths are routes of the single-page app; unknown files are errors.
+    let (path, file) = match Assets::get(path) {
+        Some(file) => (path, Some(file)),
+        None if path.starts_with("assets/") => (path, None),
+        None => ("index.html", Assets::get("index.html")),
+    };
+    let Some(file) = file else {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    };
+    let cache = if path.starts_with("assets/") { "public, max-age=31536000, immutable" } else { "no-cache" };
+    let kind = mime_guess::from_path(path).first_or_octet_stream();
+    let headers =
+        [(header::CONTENT_TYPE, kind.as_ref().to_owned()), (header::CACHE_CONTROL, cache.to_owned())];
+    (headers, Body::from(file.data.into_owned())).into_response()
+}
+
+async fn browser_socket(
+    State(hub): State<App>,
+    ConnectInfo(client): ConnectInfo<SocketAddr>,
+    Path(machine_id): Path<String>,
+    uri: Uri,
+    headers: HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    let request = request(hub_core::Method::Get, uri.path(), &headers, client, Vec::new());
+    match hub.authorize_socket(&request, &machine_id).await {
+        Ok(grant) => {
+            upgrade.max_message_size(relay::MAX_TEXT).on_upgrade(move |socket| browser(hub, grant, socket))
+        }
+        Err(error) => respond(error.into()),
+    }
+}
+
+async fn machine_socket(
+    State(hub): State<App>,
+    Path(machine_id): Path<String>,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    upgrade.max_message_size(relay::MAX_TEXT).on_upgrade(move |socket| machine(hub, machine_id, socket))
+}
+
+/// What the socket's owner should do next.
+enum Next {
+    Received(Message),
+    Ended,
+}
+
+async fn closed(order: &mut watch::Receiver<Option<u16>>) -> u16 {
+    let code = order.wait_for(Option::is_some).await.ok().and_then(|code| *code);
+    code.unwrap_or(close::RESTART)
+}
+
+/// Writes queued messages until the peer says something, goes silent or must be closed.
+/// Not cancel safe: a message being written would be lost.
+async fn next(socket: &mut WebSocket, outbox: &mut Outbox) -> Next {
+    let silence = tokio::time::sleep(SILENCE);
+    tokio::pin!(silence);
+    loop {
+        tokio::select! {
+            biased;
+            code = closed(&mut outbox.close) => {
+                end(socket, code).await;
+                return Next::Ended;
+            }
+            received = socket.recv() => match received {
+                Some(Ok(Message::Text(text))) if text.as_str() == PING => {
+                    silence.as_mut().reset(tokio::time::Instant::now() + SILENCE);
+                    if socket.send(Message::Text(PONG.into())).await.is_err() {
+                        return Next::Ended;
+                    }
+                }
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                Some(Ok(Message::Close(_)) | Err(_)) | None => return Next::Ended,
+                Some(Ok(message)) => return Next::Received(message),
+            },
+            Some(message) = outbox.messages.recv() => {
+                let bytes = size(&message);
+                let mut close = outbox.close.clone();
+                // A peer that stops reading must not hold this task beyond its close order.
+                tokio::select! {
+                    sent = socket.send(message) => if sent.is_err() { return Next::Ended },
+                    _ = closed(&mut close) => return Next::Ended,
+                    () = &mut silence => return Next::Ended,
+                }
+                outbox.sent(bytes);
+            }
+            () = &mut silence => return Next::Ended,
+        }
+    }
+}
+
+async fn end(socket: &mut WebSocket, code: u16) {
+    let frame = Message::Close(Some(CloseFrame { code, reason: "".into() }));
+    let _ = tokio::time::timeout(Duration::from_secs(1), socket.send(frame)).await;
+}
+
+async fn browser(hub: App, grant: Grant, mut socket: WebSocket) {
+    let rooms = hub.live.clone();
+    let (peer, mut outbox) = Peer::browser();
+    let Some(channel) = rooms.browser_joined(grant.clone(), peer.clone()) else {
+        return end(&mut socket, close::TOO_SLOW).await;
+    };
+    let rechecks = tokio::spawn(recheck(hub, grant.clone(), peer.clone()));
+    while let Next::Received(message) = next(&mut socket, &mut outbox).await {
+        let (outcome, text) = match message {
+            Message::Text(text) => (relay::browser_text(&grant, channel, &text), Some(text)),
+            Message::Binary(bytes) => (relay::browser_binary(&grant, channel, bytes.into()), None),
+            _ => continue,
+        };
+        let delivered = match outcome {
+            relay::FromBrowser::Text(text) => rooms.to_machine(&grant.machine_id, Message::Text(text.into())),
+            relay::FromBrowser::Binary(bytes) => {
+                rooms.to_machine(&grant.machine_id, Message::Binary(bytes.into()))
+            }
+            relay::FromBrowser::Reply(reply) => {
+                peer.send(Message::Text(relay::encode(&reply).into()));
+                true
+            }
+            relay::FromBrowser::Close(code) => {
+                peer.close(code);
+                true
+            }
+        };
+        if !delivered && let Some(text) = text {
+            peer.send(Message::Text(relay::offline(&text).into()));
+        }
+    }
+    rechecks.abort();
+    rooms.browser_left(&grant.machine_id, channel);
+    tracing::debug!(channel, machine = %grant.machine_id, "browser left");
+}
+
+/// Closes the browser once its access is gone. The first check runs at once, because access may
+/// have been withdrawn between authorising the socket and joining the room.
+async fn recheck(hub: App, mut grant: Grant, peer: Peer) {
+    loop {
+        match hub.recheck(&grant, now()).await {
+            Some(renewed) => grant = renewed,
+            None => return peer.close(close::REVOKED),
+        }
+        tokio::time::sleep(Duration::from_secs(Grant::MAX_AGE as u64)).await;
+    }
+}
+
+async fn machine(hub: App, machine_id: String, mut socket: WebSocket) {
+    let challenge = MachineChallenge::new(now());
+    let hello = relay::encode(&HubMessage::Challenge { nonce: challenge.nonce.clone() });
+    if socket.send(Message::Text(hello.into())).await.is_err() {
+        return;
+    }
+    let answer = tokio::time::timeout(Duration::from_secs(10), socket.recv()).await;
+    let Ok(Some(Ok(Message::Text(answer)))) = answer else { return };
+    let verdict = match serde_json::from_str(&answer) {
+        Ok(answer) => hub.authenticate_machine(&machine_id, challenge, &answer, now()).await,
+        Err(_) => Err("expected authentication"),
+    };
+    let version = match verdict {
+        Ok(version) => version,
+        Err(reason) => {
+            tracing::warn!(machine = %machine_id, reason, "refused a machine");
+            let refusal = relay::encode(&HubMessage::Refused { reason: reason.into() });
+            let _ = socket.send(Message::Text(refusal.into())).await;
+            return end(&mut socket, close::PROTOCOL).await;
+        }
+    };
+    let (peer, mut outbox) = Peer::machine();
+    peer.send(Message::Text(relay::encode(&HubMessage::Welcome { version }).into()));
+    let rooms = hub.live.clone();
+    let generation = rooms.machine_joined(&machine_id, peer);
+    tracing::info!(machine = %machine_id, generation, "machine connected");
+    while let Next::Received(message) = next(&mut socket, &mut outbox).await {
+        rooms.from_machine(&machine_id, generation, message);
+    }
+    rooms.machine_left(&machine_id, generation);
+    hub.machine_seen(&machine_id, now()).await;
+    tracing::info!(machine = %machine_id, generation, "machine disconnected");
+}
