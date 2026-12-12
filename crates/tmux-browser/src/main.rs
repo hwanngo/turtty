@@ -1,0 +1,401 @@
+use std::{net::SocketAddr, path::PathBuf, process::ExitCode, time::Duration};
+
+use clap::{Args, Parser, Subcommand};
+use hub_core::{Db, Method, Request};
+use hub_native::{Server, Sqlite, Tls};
+use serde::Deserialize;
+use tmux_browser::{
+    config::Config,
+    engine::{Engine, Limits},
+    identity::{Identities, Identity, NewKey},
+    transport,
+};
+use tokio::{
+    signal::unix::{SignalKind, signal},
+    sync::mpsc,
+    task::JoinSet,
+};
+
+type Error = Box<dyn std::error::Error + Send + Sync>;
+
+/// Your terminal sessions, from any browser.
+#[derive(Parser)]
+#[command(version)]
+struct Cli {
+    /// Where configuration and keys live [default: ~/.config/tmux-browser]
+    #[arg(long, global = true, env = "TMUX_BROWSER_CONFIG_DIR")]
+    config_dir: Option<PathBuf>,
+    /// Run even as root, giving operators root access
+    #[arg(long, global = true)]
+    allow_root: bool,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Serve this machine's sessions to every hub it is paired with
+    Agent,
+    /// Run a hub on this machine, for a private network such as Tailscale or ZeroTier
+    Serve(Serve),
+    /// Pair this machine with a hub, using a code from its web app
+    Pair { hub: String, code: String },
+    /// Forget a hub and delete this machine's key for it
+    Unpair { hub: String },
+    /// Print a one-time code that restores access to the hub on this machine
+    SetupCode {
+        /// [default: ~/.local/share/tmux-browser]
+        #[arg(long, env = "TMUX_BROWSER_DATA_DIR")]
+        data_dir: Option<PathBuf>,
+    },
+    /// Show paired hubs and check the configuration
+    Status,
+}
+
+#[derive(Args)]
+struct Serve {
+    /// The address people open, such as https://studio.tailnet.ts.net. Passkeys are bound to it
+    #[arg(long, env = "TMUX_BROWSER_PUBLIC_URL")]
+    public_url: String,
+    #[arg(long, env = "TMUX_BROWSER_LISTEN", default_value = "127.0.0.1:7681")]
+    listen: SocketAddr,
+    /// [default: ~/.local/share/tmux-browser]
+    #[arg(long, env = "TMUX_BROWSER_DATA_DIR")]
+    data_dir: Option<PathBuf>,
+    #[arg(long, env = "TMUX_BROWSER_TLS_CERT", requires = "tls_key")]
+    tls_cert: Option<PathBuf>,
+    #[arg(long, env = "TMUX_BROWSER_TLS_KEY", requires = "tls_cert")]
+    tls_key: Option<PathBuf>,
+    /// Allow plain HTTP beyond loopback, because something in front provides HTTPS
+    #[arg(long, env = "TMUX_BROWSER_BEHIND_PROXY")]
+    behind_proxy: bool,
+    /// Only run the hub; do not offer this machine's own sessions
+    #[arg(long, env = "TMUX_BROWSER_HUB_ONLY")]
+    hub_only: bool,
+}
+
+fn main() -> ExitCode {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_env("TMUX_BROWSER_LOG").unwrap_or_else(|_| "info".into()),
+        )
+        .with_writer(std::io::stderr)
+        .init();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build();
+    match runtime.map_err(Error::from).and_then(|runtime| runtime.block_on(run(Cli::parse()))) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run(cli: Cli) -> Result<(), Error> {
+    if nix::unistd::geteuid().is_root() && !cli.allow_root {
+        return Err("refusing to run as root, which would give operators root access; run as an ordinary \
+                    user, or pass --allow-root"
+            .into());
+    }
+    let config_dir = match cli.config_dir {
+        Some(dir) => dir,
+        None => home()?.join(".config/tmux-browser"),
+    };
+    let identities = Identities::new(&config_dir);
+    let config_path = config_dir.join("config.toml");
+    match cli.command {
+        Command::Agent => agent(&identities, Config::load(&config_path)?).await,
+        Command::Serve(options) => serve(options, &identities, Config::load(&config_path)?).await,
+        Command::Pair { hub, code } => {
+            Config::load(&config_path)?;
+            pair(&identities, &hub, &code).await
+        }
+        Command::Unpair { hub } => {
+            identities.remove(&normalize_hub(&hub)?)?;
+            println!("Forgot {hub}. Restart the service, and remove the machine in the web app too.");
+            Ok(())
+        }
+        Command::SetupCode { data_dir } => setup_code(data_dir).await,
+        Command::Status => status(&identities, &config_path),
+    }
+}
+
+fn home() -> Result<PathBuf, Error> {
+    std::env::home_dir().ok_or_else(|| "cannot find your home directory".into())
+}
+
+fn database(data_dir: Option<PathBuf>) -> Result<PathBuf, Error> {
+    let dir = match data_dir {
+        Some(dir) => dir,
+        None => home()?.join(".local/share/tmux-browser"),
+    };
+    Ok(dir.join("hub.sqlite"))
+}
+
+async fn agent(identities: &Identities, config: Config) -> Result<(), Error> {
+    let paired = identities.all()?;
+    if paired.is_empty() {
+        return Err("not paired with a hub yet; run `tmux-browser pair <hub> <code>`".into());
+    }
+    let mut tasks = JoinSet::new();
+    let mut locks = Vec::new();
+    for identity in paired {
+        locks.push(identities.lock(&identity.hub)?);
+        let address = identity.hub.clone();
+        tasks.spawn(connect(identity, address, &config));
+    }
+    shutdown().await;
+    tracing::info!("stopping; terminal sessions keep running");
+    Ok(())
+}
+
+/// Serves one hub with its own engine.
+fn connect(identity: Identity, address: String, config: &Config) -> impl Future<Output = ()> + Send + use<> {
+    let engine = Engine::new(config.backends.clone(), Limits::default(), config.max_role);
+    async move {
+        let (connections, receiver) = mpsc::channel(1);
+        tokio::join!(engine.run(receiver), transport::run(identity, address, connections));
+    }
+}
+
+async fn serve(options: Serve, identities: &Identities, config: Config) -> Result<(), Error> {
+    let tls = options.tls_cert.zip(options.tls_key).map(|(certificate, key)| Tls { certificate, key });
+    let secure = tls.is_some();
+    let server = Server::bind(hub_native::Config {
+        public_url: options.public_url,
+        listen: options.listen,
+        database: database(options.data_dir)?,
+        tls,
+        behind_proxy: options.behind_proxy,
+    })
+    .await?;
+    let hub = server.hub();
+    let origin = hub.origin().to_owned();
+    tracing::info!(address = %server.address()?, public_url = %origin, "hub is ready");
+    if let Some(code) = server.first_setup_code().await? {
+        announce_setup(&origin, &code);
+    }
+    let mut tasks = JoinSet::new();
+    if !options.hub_only {
+        // Certificates name the public host, so only plain HTTP can take the loopback shortcut.
+        let address = if secure { origin.clone() } else { loopback(server.address()?) };
+        let identities = identities.clone();
+        tasks.spawn(async move {
+            let identity = match local_identity(&hub, &identities).await {
+                Ok(identity) => identity,
+                Err(error) => return tracing::error!(%error, "cannot offer this machine's own sessions"),
+            };
+            match identities.lock(&origin) {
+                Ok(_lock) => connect(identity, address, &config).await,
+                Err(error) => tracing::error!(%error, "cannot offer this machine's own sessions"),
+            }
+        });
+    }
+    server.run(shutdown()).await?;
+    Ok(())
+}
+
+fn loopback(address: SocketAddr) -> String {
+    let host = if address.is_ipv6() { "[::1]" } else { "127.0.0.1" };
+    format!("http://{host}:{}", address.port())
+}
+
+/// Pairs the hub's own machine, once somebody owns the hub.
+async fn local_identity(
+    hub: &hub_core::Hub<Sqlite, hub_native::Rooms>,
+    identities: &Identities,
+) -> Result<Identity, Error> {
+    if let Some(identity) = identities.get(hub.origin())? {
+        return Ok(identity);
+    }
+    let code = loop {
+        match hub.local_pair_code(now()).await? {
+            Some(code) => break code,
+            None => tokio::time::sleep(Duration::from_secs(1)).await,
+        }
+    };
+    let key = NewKey::generate();
+    let response = hub
+        .handle(&Request {
+            method: Method::Post,
+            path: "/api/pair".into(),
+            origin: None,
+            cookie: None,
+            body: serde_json::to_vec(&pair_request(&key, &code))?,
+            client: "local".into(),
+            now: now(),
+        })
+        .await;
+    let paired: Paired = parse_paired(&response.body)?;
+    let identity = key.into_identity(paired.hub, paired.machine_id);
+    identities.add(&identity)?;
+    Ok(identity)
+}
+
+/// Shown on the terminal, or left in a private file when nobody is watching, so that it never
+/// reaches a service log.
+fn announce_setup(origin: &str, code: &str) {
+    use std::io::{IsTerminal, Write};
+    use std::os::unix::fs::OpenOptionsExt;
+    if std::io::stdout().is_terminal() {
+        println!(
+            "\nOpen {origin}/#/join/{code}\nto create the owner account. The code works once, for an hour.\n"
+        );
+    } else {
+        // `mode` applies only to a new file, so an old one goes first.
+        let written = home().and_then(|home| {
+            let path = home.join(".tmux-browser-setup-code");
+            let _ = std::fs::remove_file(&path);
+            let mut file =
+                std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?;
+            writeln!(file, "{origin}/#/join/{code}")?;
+            Ok(path)
+        });
+        match written {
+            Ok(path) => tracing::info!(file = %path.display(), "wrote a link for creating the owner account"),
+            Err(_) => tracing::warn!("run `tmux-browser setup-code` to create the owner account"),
+        }
+    }
+}
+
+async fn setup_code(data_dir: Option<PathBuf>) -> Result<(), Error> {
+    let path = database(data_dir)?;
+    if !path.exists() {
+        return Err(format!("no hub database at {}; start `tmux-browser serve` first", path.display()).into());
+    }
+    let (code, statement) = hub_core::new_setup_code(now());
+    Sqlite::open(&path)?.execute(vec![statement]).await?;
+    println!("Open <your hub>/#/join/{code}");
+    println!(
+        "It works once, for an hour. If the hub already has an owner, it adds a passkey to that account"
+    );
+    println!("and signs out every browser. Then review the listed passkeys and machines.");
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct Paired {
+    machine_id: String,
+    hub: String,
+}
+
+fn parse_paired(body: &str) -> Result<Paired, Error> {
+    #[derive(Deserialize)]
+    struct Failure {
+        message: String,
+    }
+    serde_json::from_str(body).map_err(|_| match serde_json::from_str::<Failure>(body) {
+        Ok(failure) => failure.message.into(),
+        Err(_) => "the address does not belong to a tmux-browser hub".into(),
+    })
+}
+
+fn pair_request(key: &NewKey, code: &str) -> serde_json::Value {
+    let hostname = nix::unistd::gethostname().ok().and_then(|name| name.into_string().ok());
+    let user = nix::unistd::User::from_uid(nix::unistd::geteuid()).ok().flatten().map(|user| user.name);
+    serde_json::json!({
+        "code": code,
+        "public_key": key.public_key(),
+        "hostname": hostname.unwrap_or_else(|| "machine".into()),
+        "os_user": user.unwrap_or_else(|| "unknown".into()),
+    })
+}
+
+/// Reduces a hub address to its origin and refuses to send secrets unencrypted.
+fn normalize_hub(hub: &str) -> Result<String, Error> {
+    let hub = hub.trim_end_matches('/');
+    let host = hub.strip_prefix("https://").map(|host| (host, true));
+    let (host, secure) = host
+        .or_else(|| hub.strip_prefix("http://").map(|host| (host, false)))
+        .ok_or("give the hub's full address, such as https://hub.example.com")?;
+    if host.is_empty() || host.contains(['/', '?', '#', '@']) {
+        return Err("give the hub's address without a path".into());
+    }
+    let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
+    if !secure && name != "localhost" && name != "127.0.0.1" {
+        return Err("the hub must use https://".into());
+    }
+    Ok(hub.to_ascii_lowercase())
+}
+
+async fn pair(identities: &Identities, hub: &str, code: &str) -> Result<(), Error> {
+    let hub = normalize_hub(hub)?;
+    if identities.get(&hub)?.is_some() {
+        return Err(format!("already paired with {hub}; run `tmux-browser unpair {hub}` first").into());
+    }
+    let key = NewKey::generate();
+    let (url, request) = (format!("{hub}/api/pair"), pair_request(&key, code));
+    let body = tokio::task::spawn_blocking(move || {
+        let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .tls_config(tls)
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .timeout_global(Some(Duration::from_secs(20)))
+            .build()
+            .into();
+        agent.post(&url).send_json(&request)?.body_mut().read_to_string()
+    })
+    .await??;
+    let paired = parse_paired(&body)?;
+    if paired.hub != hub {
+        return Err(format!("that hub calls itself {}; pair using that address", paired.hub).into());
+    }
+    identities.add(&key.into_identity(paired.hub, paired.machine_id))?;
+    println!("Paired with {hub}. Start `tmux-browser agent`, or restart the service if it is running.");
+    Ok(())
+}
+
+fn status(identities: &Identities, config_path: &std::path::Path) -> Result<(), Error> {
+    let config = Config::load(config_path)?;
+    println!("Configuration: {} (valid)", config_path.display());
+    println!("Highest role allowed here: {:?}", config.max_role);
+    for preset in config.backends.presets() {
+        println!("Preset: {} ({})", preset.name, preset.backend);
+    }
+    let paired = identities.all()?;
+    if paired.is_empty() {
+        println!("Not paired with any hub");
+    }
+    for identity in paired {
+        let state = if identities.lock(&identity.hub).is_ok() { "not running" } else { "running" };
+        println!("Hub: {} (service {state})", identity.hub);
+    }
+    Ok(())
+}
+
+fn now() -> i64 {
+    let elapsed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    elapsed.map_or(0, |elapsed| elapsed.as_secs() as i64)
+}
+
+async fn shutdown() {
+    let mut terminate = signal(SignalKind::terminate()).expect("signals are available");
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = terminate.recv() => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hub_addresses_must_be_secure_origins() {
+        assert_eq!(normalize_hub("https://Hub.example/").unwrap(), "https://hub.example");
+        assert_eq!(normalize_hub("http://localhost:7681").unwrap(), "http://localhost:7681");
+        for bad in
+            ["hub.example", "http://hub.example", "https://a/b", "https://a@b", "http://localhost.evil"]
+        {
+            assert!(normalize_hub(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn arguments_are_well_formed() {
+        use clap::CommandFactory;
+        Cli::command().debug_assert();
+    }
+}

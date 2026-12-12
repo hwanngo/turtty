@@ -7,7 +7,7 @@ use protocol::{
     TermSize,
 };
 use tmux_browser::{
-    backend::{Backends, Preset, Tmux},
+    backend::{Backends, Preset, PresetKind, Tmux},
     engine::{Connection, Engine, Inbound, Limits},
 };
 use tokio::{
@@ -66,9 +66,12 @@ impl Server {
 
     fn engine(&self, limits: Limits, max_role: Role) -> mpsc::Sender<Connection> {
         let tmux = Tmux { server_args: vec!["-L".into(), self.socket.clone().into()], ..Tmux::default() };
-        let presets = vec![Preset { name: "tmux".into(), command: Vec::new() }];
+        let presets = vec![Preset {
+            name: "tmux".into(),
+            kind: PresetKind::Tmux { command: Vec::new(), directory: None },
+        }];
         let (connections, rx) = mpsc::channel(1);
-        tokio::spawn(Engine::new(Backends { tmux, presets }, limits, max_role).run(rx));
+        tokio::spawn(Engine::new(Backends { tmux, herdr: None, presets }, limits, max_role).run(rx));
         connections
     }
 }
@@ -350,11 +353,14 @@ async fn reports_whether_a_session_ended_or_only_its_client() {
     let session = server.id("work-long");
 
     hub.attach(1, &session, None).await;
+    // The attach is confirmed when the client starts, slightly before tmux registers it.
+    eventually("the client to register", || !server.tmux(&["list-clients"]).is_empty()).await;
     server.tmux(&["detach-client", "-s", "=work-long"]);
     assert_eq!(hub.event().await, (1, ServiceMessage::Detached));
 
     // With `detach-on-destroy off`, tmux moves the client to `other` instead of ending it.
     hub.attach(1, &session, None).await;
+    eventually("the client to register", || !server.tmux(&["list-clients"]).is_empty()).await;
     server.tmux(&["kill-session", "-t", "=work-long"]);
     assert_eq!(hub.event().await, (1, ServiceMessage::SessionEnded));
 }

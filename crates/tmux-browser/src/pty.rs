@@ -4,14 +4,14 @@ use std::sync::{
 };
 
 use protocol::TermSize;
-use pty_process::{OwnedReadPty, OwnedWritePty, Size};
+use pty_process::{OwnedReadPty, OwnedWritePty, Pty, Size};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::Child,
     sync::{Semaphore, mpsc},
 };
 
-use crate::backend::AttachCommand;
+use crate::backend::{AttachCommand, HERDR_ENVIRONMENT};
 
 const READ_CHUNK: usize = 8 * 1024;
 /// Input waiting for a program that is not reading, per attachment.
@@ -49,17 +49,7 @@ impl PtyClient {
         buffer: usize,
         events: mpsc::Sender<PtyEvent>,
     ) -> Result<Self, pty_process::Error> {
-        let (pty, pts) = pty_process::open()?;
-        pty.resize(to_size(size))?;
-        let mut command = pty_process::Command::new(&attach.program)
-            .args(&attach.args)
-            .env("TERM", "xterm-256color")
-            .env("COLORTERM", "truecolor")
-            .kill_on_drop(true);
-        for name in ["TMUX", "TMUX_PANE", "HERDR_SESSION", "HERDR_SOCKET_PATH", "HERDR_PANE_ID"] {
-            command = command.env_remove(name);
-        }
-        let child = command.spawn(pts)?;
+        let (pty, child) = open(attach, size)?;
         let pid = child.id().unwrap_or_default();
         let (read, write) = pty.into_split();
         let (commands, command_rx) = mpsc::unbounded_channel();
@@ -98,6 +88,42 @@ impl Drop for PtyClient {
         // Drops the child (killing the client) and the read half; the write half follows when
         // `commands` closes.
         self.reader.abort();
+    }
+}
+
+fn open(attach: &AttachCommand, size: TermSize) -> Result<(Pty, Child), pty_process::Error> {
+    let (pty, pts) = pty_process::open()?;
+    pty.resize(to_size(size))?;
+    let mut command = pty_process::Command::new(&attach.program)
+        .args(&attach.args)
+        .env("TERM", "xterm-256color")
+        .env("COLORTERM", "truecolor")
+        .kill_on_drop(true);
+    for name in ["TMUX", "TMUX_PANE"].into_iter().chain(HERDR_ENVIRONMENT) {
+        command = command.env_remove(name);
+    }
+    let child = command.spawn(pts)?;
+    Ok((pty, child))
+}
+
+/// A client whose output nobody reads, for programs that insist on a terminal to start.
+pub struct Background(tokio::task::JoinHandle<()>);
+
+impl Background {
+    pub fn spawn(attach: &AttachCommand) -> Result<Self, pty_process::Error> {
+        let (mut pty, child) = open(attach, TermSize { cols: 120, rows: 40 })?;
+        Ok(Self(tokio::spawn(async move {
+            let _child = child;
+            let _ = tokio::io::copy(&mut pty, &mut tokio::io::sink()).await;
+            // Keep the terminal open until dropped, even if the program closed its side.
+            std::future::pending::<()>().await;
+        })))
+    }
+}
+
+impl Drop for Background {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 

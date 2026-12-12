@@ -1,14 +1,16 @@
 //! Terminal session providers. A provider lists, creates and closes sessions, and says which
 //! command attaches a client to one.
 
+mod herdr;
 mod tmux;
 
-use std::{collections::HashMap, ffi::OsString, time::Duration};
+use std::{collections::HashMap, ffi::OsString, path::PathBuf, time::Duration};
 
 use protocol::{PresetInfo, Role, SessionInfo, TermSize};
 use thiserror::Error;
 use tokio::process::Command;
 
+pub use herdr::{ENVIRONMENT as HERDR_ENVIRONMENT, Herdr};
 pub use tmux::Tmux;
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
@@ -50,14 +52,23 @@ pub struct ClientState {
 #[derive(Debug, Clone)]
 pub struct Preset {
     pub name: String,
-    /// Program to run in a new session, or the login shell if empty.
-    pub command: Vec<String>,
+    pub kind: PresetKind,
+}
+
+#[derive(Debug, Clone)]
+pub enum PresetKind {
+    /// A tmux session running this program, or the login shell if empty.
+    Tmux { command: Vec<String>, directory: Option<PathBuf> },
+    /// A native herdr session.
+    Herdr,
 }
 
 /// Every session provider on this machine.
 #[derive(Debug, Clone)]
 pub struct Backends {
     pub tmux: Tmux,
+    /// Set when a preset uses herdr or the configuration names its program.
+    pub herdr: Option<Herdr>,
     pub presets: Vec<Preset>,
 }
 
@@ -65,12 +76,35 @@ impl Backends {
     pub fn presets(&self) -> Vec<PresetInfo> {
         self.presets
             .iter()
-            .map(|preset| PresetInfo { name: preset.name.clone(), backend: "tmux".into() })
+            .map(|preset| {
+                let backend = match preset.kind {
+                    PresetKind::Tmux { .. } => "tmux",
+                    PresetKind::Herdr => "herdr",
+                };
+                PresetInfo { name: preset.name.clone(), backend: backend.into() }
+            })
             .collect()
     }
 
+    fn herdr_for(&self, session: &str) -> Option<&Herdr> {
+        self.herdr.as_ref().filter(|_| session.starts_with("herdr:"))
+    }
+
     pub async fn list(&self) -> Result<Vec<SessionInfo>, BackendError> {
-        self.tmux.list().await
+        let Some(herdr) = &self.herdr else { return self.tmux.list().await };
+        let (tmux, herdr) = tokio::join!(self.tmux.list(), herdr.list());
+        // One broken provider must not hide the other's sessions.
+        match (tmux, herdr) {
+            (Ok(mut sessions), Ok(more)) => {
+                sessions.extend(more);
+                Ok(sessions)
+            }
+            (Ok(sessions), Err(error)) | (Err(error), Ok(sessions)) => {
+                tracing::warn!(%error, "one session provider is unavailable");
+                Ok(sessions)
+            }
+            (Err(error), Err(_)) => Err(error),
+        }
     }
 
     pub async fn create(&self, preset: &str, name: &str) -> Result<SessionInfo, BackendError> {
@@ -80,21 +114,44 @@ impl Backends {
             .iter()
             .find(|candidate| candidate.name == preset)
             .ok_or_else(|| BackendError::Invalid("unknown preset".into()))?;
-        self.tmux.create(name, &preset.command).await
+        match &preset.kind {
+            PresetKind::Tmux { command, directory } => {
+                self.tmux.create(name, command, directory.as_deref()).await
+            }
+            PresetKind::Herdr => {
+                let herdr = self.herdr.as_ref().ok_or_else(|| BackendError::Failed("herdr is off".into()))?;
+                if herdr.exists(&format!("herdr:{name}")).await {
+                    return Err(BackendError::AlreadyExists);
+                }
+                let _client = crate::pty::Background::spawn(&herdr.create_command(name))
+                    .map_err(|error| BackendError::Failed(format!("could not start herdr: {error}")))?;
+                herdr.wait_until_running(name).await
+            }
+        }
     }
 
     pub async fn close(&self, session: &str) -> Result<(), BackendError> {
-        self.tmux.close(session).await
+        match self.herdr_for(session) {
+            Some(herdr) => herdr.close(session).await,
+            None => self.tmux.close(session).await,
+        }
     }
 
     pub async fn exists(&self, session: &str) -> bool {
-        self.tmux.exists(session).await
+        match self.herdr_for(session) {
+            Some(herdr) => herdr.exists(session).await,
+            None => self.tmux.exists(session).await,
+        }
     }
 
     pub async fn plan_attach(&self, session: &str, role: Role) -> Result<AttachPlan, BackendError> {
-        self.tmux.plan_attach(session, role).await
+        match self.herdr_for(session) {
+            Some(herdr) => herdr.plan_attach(session).await,
+            None => self.tmux.plan_attach(session, role).await,
+        }
     }
 
+    /// Only tmux reports its clients.
     pub async fn clients(&self) -> HashMap<u32, ClientState> {
         self.tmux.clients().await
     }
@@ -114,9 +171,13 @@ pub(crate) fn validate_name(name: &str) -> Result<(), BackendError> {
 }
 
 /// Runs a helper command, returning standard output or its error text.
-pub(crate) async fn run(mut command: Command) -> Result<String, BackendError> {
+pub(crate) async fn run(command: Command) -> Result<String, BackendError> {
+    run_for(command, COMMAND_TIMEOUT).await
+}
+
+async fn run_for(mut command: Command, limit: Duration) -> Result<String, BackendError> {
     command.kill_on_drop(true).stdin(std::process::Stdio::null());
-    let output = tokio::time::timeout(COMMAND_TIMEOUT, command.output())
+    let output = tokio::time::timeout(limit, command.output())
         .await
         .map_err(|_| BackendError::Failed("command timed out".into()))?
         .map_err(|error| BackendError::Failed(format!("could not start command: {error}")))?;

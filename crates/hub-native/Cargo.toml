@@ -8,7 +8,7 @@ publish.workspace = true
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio", "ws"] }
-axum-server = { version = "0.9", features = ["tls-rustls-ring"], default-features = false }
+axum-server = { version = "0.9", features = ["tls-rustls"], default-features = false }
 hub-core.workspace = true
 mime_guess = { version = "2", default-features = false }
 protocol.workspace = true

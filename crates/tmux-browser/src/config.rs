@@ -1,0 +1,194 @@
+use std::{
+    collections::HashSet,
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
+
+use protocol::Role;
+use serde::Deserialize;
+use thiserror::Error;
+
+use crate::backend::{Backends, Herdr, Preset, PresetKind, Tmux};
+
+#[derive(Debug, Error)]
+pub enum ConfigError {
+    #[error("could not read {0}: {1}")]
+    Read(PathBuf, std::io::Error),
+    #[error("{0}: {1}")]
+    Parse(PathBuf, toml::de::Error),
+    #[error("{0}: {1}")]
+    Invalid(PathBuf, String),
+}
+
+/// `config.toml`. Every field is optional, and a missing file means the defaults.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct File {
+    max_role: Option<Role>,
+    tmux: TmuxSection,
+    herdr: HerdrSection,
+    /// Prefix for commands that may start a session server. Defaults to a systemd scope under systemd.
+    launcher: Option<Vec<String>>,
+    presets: Vec<PresetSection>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct TmuxSection {
+    program: Option<String>,
+    /// As in `tmux -L`.
+    socket_name: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct HerdrSection {
+    /// Naming it lists herdr sessions even without a herdr preset.
+    program: Option<String>,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum BackendName {
+    #[default]
+    Tmux,
+    Herdr,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PresetSection {
+    name: String,
+    #[serde(default)]
+    backend: BackendName,
+    #[serde(default)]
+    command: Vec<String>,
+    /// Where the session starts; `~/` means the home directory, which is also the default.
+    directory: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct Config {
+    pub max_role: Role,
+    pub backends: Backends,
+}
+
+impl Config {
+    pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(error) => return Err(ConfigError::Read(path.to_owned(), error)),
+        };
+        let file: File = toml::from_str(&text).map_err(|error| ConfigError::Parse(path.to_owned(), error))?;
+        file.build().map_err(|reason| ConfigError::Invalid(path.to_owned(), reason))
+    }
+}
+
+impl File {
+    fn build(self) -> Result<Config, String> {
+        let mut presets: Vec<Preset> = Vec::new();
+        let mut names = HashSet::new();
+        for section in self.presets {
+            let name = section.name.trim().to_owned();
+            if name.is_empty() || name.chars().count() > 40 || name.chars().any(char::is_control) {
+                return Err(format!("preset name {name:?} must be 1 to 40 printable characters"));
+            }
+            if !names.insert(name.clone()) {
+                return Err(format!("preset {name:?} is defined twice"));
+            }
+            let kind = match section.backend {
+                BackendName::Tmux => PresetKind::Tmux {
+                    command: section.command,
+                    directory: section.directory.as_deref().map(expand_home).transpose()?,
+                },
+                BackendName::Herdr if section.command.is_empty() && section.directory.is_none() => {
+                    PresetKind::Herdr
+                }
+                BackendName::Herdr => {
+                    return Err(format!("preset {name:?}: herdr presets take no command or directory"));
+                }
+            };
+            presets.push(Preset { name, kind });
+        }
+        if presets.is_empty() {
+            presets.push(Preset {
+                name: "Shell".into(),
+                kind: PresetKind::Tmux { command: Vec::new(), directory: None },
+            });
+        }
+        let mut tmux = Tmux::default();
+        if let Some(program) = self.tmux.program {
+            tmux.program = program.into();
+        }
+        if let Some(socket) = self.tmux.socket_name {
+            tmux.server_args = vec!["-L".into(), socket.into()];
+        }
+        let launcher: Vec<OsString> =
+            self.launcher.unwrap_or_else(default_launcher).into_iter().map(Into::into).collect();
+        tmux.launcher = launcher.clone();
+        let wants_herdr = presets.iter().any(|preset| matches!(preset.kind, PresetKind::Herdr));
+        let program = self.herdr.program.or_else(|| wants_herdr.then(|| "herdr".into()));
+        let herdr = program.map(|program| Herdr { program: program.into(), launcher });
+        Ok(Config {
+            max_role: self.max_role.unwrap_or(Role::Operator),
+            backends: Backends { tmux, herdr, presets },
+        })
+    }
+}
+
+fn expand_home(directory: &str) -> Result<PathBuf, String> {
+    let path = match directory.strip_prefix("~/") {
+        Some(rest) => std::env::home_dir().ok_or("cannot find your home directory")?.join(rest),
+        None => PathBuf::from(directory),
+    };
+    if path.is_absolute() { Ok(path) } else { Err(format!("directory {directory:?} must be absolute")) }
+}
+
+/// systemd kills everything in a unit's control group when the unit stops. A tmux server started
+/// by this service would die with it, so it gets a scope of its own.
+fn default_launcher() -> Vec<String> {
+    if cfg!(target_os = "linux") && std::env::var_os("INVOCATION_ID").is_some() {
+        ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--"].map(str::to_owned).into()
+    } else {
+        Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn build(text: &str) -> Result<Config, String> {
+        toml::from_str::<File>(text).map_err(|e| e.to_string())?.build()
+    }
+
+    #[test]
+    fn defaults_offer_a_shell() {
+        let config = build("").unwrap();
+        assert_eq!(config.max_role, Role::Operator);
+        assert_eq!(config.backends.presets.len(), 1);
+        assert!(config.backends.tmux.server_args.is_empty());
+    }
+
+    #[test]
+    fn presets_use_tmux_unless_they_say_otherwise() {
+        let config = build("[[presets]]\nname = 'a'\n[[presets]]\nname = 'b'\nbackend = 'herdr'").unwrap();
+        let backends: Vec<_> = config.backends.presets().into_iter().map(|p| p.backend).collect();
+        assert_eq!(backends, ["tmux", "herdr"]);
+        assert!(config.backends.herdr.is_some());
+        assert!(build("").unwrap().backends.herdr.is_none());
+    }
+
+    #[test]
+    fn mistakes_are_reported_rather_than_ignored() {
+        assert!(build("max_rol = 'viewer'").is_err(), "a typo must not leave a machine open");
+        assert!(build("max_role = 'admin'").is_err());
+        assert!(build("[[presets]]\nname = 'a'\n[[presets]]\nname = 'a'").is_err());
+        assert!(build("[[presets]]\nname = ''").is_err());
+        assert!(build("[[presets]]\nname = 'a'\nbackend = 'screen'").is_err());
+        assert!(build("[[presets]]\nname = 'a'\nbackend = 'herdr'\ncommand = ['sh']").is_err());
+        assert!(build("[[presets]]\nname = 'a'\ndirectory = 'relative'").is_err());
+        assert_eq!(build("max_role = 'viewer'").unwrap().max_role, Role::Viewer);
+    }
+}

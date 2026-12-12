@@ -1,4 +1,4 @@
-use std::{collections::HashMap, ffi::OsString};
+use std::{collections::HashMap, ffi::OsString, path::Path};
 
 use protocol::{Role, SessionInfo, TermSize};
 use tokio::process::Command;
@@ -42,7 +42,12 @@ impl Tmux {
     }
 
     /// `name` must already be validated.
-    pub async fn create(&self, name: &str, program: &[String]) -> Result<SessionInfo, BackendError> {
+    pub async fn create(
+        &self,
+        name: &str,
+        program: &[String],
+        directory: Option<&Path>,
+    ) -> Result<SessionInfo, BackendError> {
         let mut command = match self.launcher.split_first() {
             Some((launcher, args)) => {
                 let mut command = Command::new(launcher);
@@ -52,8 +57,8 @@ impl Tmux {
             None => self.command(),
         };
         command.args(["-u", "new-session", "-d", "-P", "-F", SESSION_FORMAT, "-s", name]);
-        if let Some(home) = std::env::home_dir() {
-            command.arg("-c").arg(home);
+        if let Some(directory) = directory.map(Path::to_owned).or_else(std::env::home_dir) {
+            command.arg("-c").arg(directory);
         }
         if !program.is_empty() {
             command.arg("--").args(program);
