@@ -6,7 +6,9 @@ use tokio::process::Command;
 use super::{AttachCommand, AttachPlan, BackendError, ClientState, run};
 
 const ID_PREFIX: &str = "tmux:";
-const SESSION_FORMAT: &str = "#{session_id} #{session_attached} #{session_created} #{session_name}";
+/// tmux numbers sessions from `$0` again after its server restarts, so an ID also carries the
+/// creation time. Otherwise an old browser tab could open an unrelated session.
+const SESSION_FORMAT: &str = "#{session_id}@#{session_created} #{session_attached} #{session_name}";
 
 #[derive(Debug, Clone)]
 pub struct Tmux {
@@ -86,10 +88,7 @@ impl Tmux {
     }
 
     pub async fn exists(&self, session: &str) -> bool {
-        let Ok(id) = tmux_id(session) else { return false };
-        let mut command = self.command();
-        command.args(["has-session", "-t", id]);
-        run(command).await.is_ok()
+        self.list().await.is_ok_and(|sessions| sessions.iter().any(|s| s.id == session))
     }
 
     pub async fn plan_attach(&self, session: &str, role: Role) -> Result<AttachPlan, BackendError> {
@@ -126,23 +125,26 @@ impl Tmux {
         command.args([
             "list-clients",
             "-F",
-            "#{client_pid} #{session_id} #{window_width} #{window_height} #{status}",
+            "#{client_pid} #{session_id}@#{session_created} #{window_width} #{window_height} #{status}",
         ]);
         let output = run(command).await.unwrap_or_default();
         output.lines().filter_map(parse_client).collect()
     }
 }
 
-/// Only IDs of the form `$3` are accepted: tmux matches names by prefix, so a name could hit the
-/// wrong session.
+/// Extracts `$3` from `tmux:$3@1700000000`. Names are refused: tmux matches them by prefix, so one
+/// could hit the wrong session.
 fn tmux_id(session: &str) -> Result<&str, BackendError> {
     session
         .strip_prefix(ID_PREFIX)
-        .filter(|id| {
-            id.strip_prefix('$')
-                .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
-        })
+        .and_then(|id| id.split_once('@'))
+        .filter(|(id, created)| id.strip_prefix('$').is_some_and(is_number) && is_number(created))
+        .map(|(id, _)| id)
         .ok_or(BackendError::NotFound)
+}
+
+fn is_number(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
 }
 
 fn no_server(message: &str) -> bool {
@@ -150,10 +152,10 @@ fn no_server(message: &str) -> bool {
 }
 
 fn parse_session(line: &str) -> Option<SessionInfo> {
-    let mut fields = line.splitn(4, ' ');
+    let mut fields = line.splitn(3, ' ');
     let id = fields.next().filter(|id| id.starts_with('$'))?;
+    let created_at = id.split_once('@')?.1.parse().ok();
     let attached = fields.next()?.parse().ok()?;
-    let created_at = fields.next()?.parse().ok();
     let name = fields.next()?.to_owned();
     Some(SessionInfo { id: format!("{ID_PREFIX}{id}"), name, backend: "tmux".into(), created_at, attached })
 }
@@ -185,19 +187,22 @@ mod tests {
 
     #[test]
     fn only_numeric_ids_reach_tmux() {
-        assert_eq!(tmux_id("tmux:$12").unwrap(), "$12");
-        for bad in ["work", "tmux:work", "tmux:$", "tmux:$1;kill-server", "tmux:=work", "$1", ""] {
+        assert_eq!(tmux_id("tmux:$12@1700000000").unwrap(), "$12");
+        for bad in
+            ["work", "tmux:work", "tmux:$@1", "tmux:$1", "tmux:$1;kill-server@1", "tmux:=work@1", "$1@1", ""]
+        {
             assert!(tmux_id(bad).is_err(), "{bad}");
         }
     }
 
     #[test]
     fn parses_tmux_output() {
-        let session = parse_session("$3 2 1700000000 my session").unwrap();
+        let session = parse_session("$3@1700000000 2 my session").unwrap();
         assert_eq!(
             (session.id.as_str(), session.name.as_str(), session.attached),
-            ("tmux:$3", "my session", 2)
+            ("tmux:$3@1700000000", "my session", 2)
         );
+        assert_eq!(session.created_at, Some(1_700_000_000));
         assert_eq!(parse_size("80 23 on"), Some(TermSize { cols: 80, rows: 24 }));
         assert_eq!(parse_size("80 23 off"), Some(TermSize { cols: 80, rows: 23 }));
         assert_eq!(parse_size("80 22 2"), Some(TermSize { cols: 80, rows: 24 }));

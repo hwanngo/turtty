@@ -1,0 +1,286 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ApiError, type HubState, type Machine, type User, api, messageOf, whenSignedOut } from "./api";
+import { useDirectory } from "./directory";
+import { go, machineLink, parseRoute, useHash } from "./route";
+import { TerminalPane } from "./terminal/TerminalPane";
+import { AddMachine } from "./ui/Dialogs";
+import { MachinePage } from "./ui/MachinePage";
+import { Page } from "./ui/Page";
+import { Settings } from "./ui/Settings";
+import { Sidebar } from "./ui/Sidebar";
+import { Join, SignIn } from "./ui/Welcome";
+import { Button, IconButton, Problem } from "./ui/kit";
+
+const MACHINES_EVERY = 15_000;
+/** While somebody is waiting for a machine to appear. */
+const MACHINES_SOON = 2_000;
+
+export function App() {
+  const [state, setState] = useState<HubState | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const route = parseRoute(useHash());
+
+  const load = useCallback(() => {
+    api.state().then(
+      (loaded) => {
+        setState(loaded);
+        setError(null);
+      },
+      (failure: unknown) => setError(messageOf(failure)),
+    );
+  }, []);
+
+  useEffect(() => {
+    load();
+    whenSignedOut(() => setState((current) => current && { ...current, user: null }));
+  }, [load]);
+
+  if (!state) {
+    if (!error) return null;
+    return (
+      <main className="grid min-h-dvh place-content-center gap-4 p-4 text-center">
+        <Problem>{error}</Problem>
+        <Button onClick={load}>Try again</Button>
+      </main>
+    );
+  }
+  if (route.page === "join") return <Join key={route.code} code={route.code} state={state} onDone={load} />;
+  if (!state.user) return <SignIn setup={state.setup_required} onDone={load} />;
+  return <Workspace key={state.user.id} user={state.user} version={state.version} onSignedOut={load} />;
+}
+
+interface Tab {
+  machine: string;
+  session: string;
+}
+
+const keyOf = (tab: Tab) => machineLink(tab.machine, tab.session);
+
+function Workspace({ user, version, onSignedOut }: { user: User; version: string; onSignedOut: () => void }) {
+  const route = parseRoute(useHash());
+  const [machines, setMachines] = useState<Machine[] | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [ringing, setRinging] = useState<ReadonlySet<string>>(new Set());
+
+  const reload = useCallback(async () => {
+    try {
+      const loaded = await api.machines();
+      setMachines(loaded);
+      setProblem(null);
+      return loaded;
+    } catch (failure) {
+      setProblem(messageOf(failure));
+      throw failure;
+    }
+  }, []);
+  const refresh = useCallback(() => void reload().catch(() => undefined), [reload]);
+
+  /** A machine turned us away: find out whether trying again makes sense. */
+  const refused = useCallback(
+    async (machine: string) => {
+      try {
+        return (await reload()).some((known) => known.id === machine);
+      } catch (failure) {
+        return !(failure instanceof ApiError && failure.status === 401);
+      }
+    },
+    [reload],
+  );
+
+  const waiting = adding || machines?.length === 0;
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- sets state only once loaded
+    refresh();
+    const every = waiting ? MACHINES_SOON : MACHINES_EVERY;
+    const timer = setInterval(() => document.visibilityState === "visible" && refresh(), every);
+    return () => clearInterval(timer);
+  }, [refresh, waiting]);
+
+  const ids = useMemo(() => machines?.map((machine) => machine.id) ?? [], [machines]);
+  const { directory, views } = useDirectory(ids, refused);
+  const { tabs, close } = useTabs(route.page === "machine" ? route : null, machines);
+
+  // Rebuilt rather than taken from the address bar, where the same link can be spelled differently.
+  const here = route.page === "machine" ? machineLink(route.machine, route.session ?? undefined) : "";
+  const active = route.page === "machine" && route.session !== null ? here : null;
+  if (active && ringing.has(active)) setRinging(without(ringing, active));
+
+  const nameOf = (tab: Tab) =>
+    views.get(tab.machine)?.sessions?.find((session) => session.id === tab.session)?.name ?? "Session";
+  const activeTab = tabs.find((tab) => keyOf(tab) === active);
+  const title = activeTab ? nameOf(activeTab) : null;
+  useEffect(() => {
+    document.title = title ? `${title} · tmux-browser` : "tmux-browser";
+  }, [title]);
+  useKeyboardInset();
+
+  if (!machines) {
+    return problem ? (
+      <main className="grid min-h-dvh place-content-center gap-4 p-4 text-center">
+        <Problem>{problem}</Problem>
+        <Button onClick={refresh}>Try again</Button>
+      </main>
+    ) : null;
+  }
+
+  const machine = route.page === "machine" ? machines.find((known) => known.id === route.machine) : undefined;
+  const home = route.page === "home";
+  return (
+    <div className="flex h-(--visible-height,100dvh)">
+      <aside
+        className={`${home ? "w-full" : "hidden"} border-line bg-panel md:block md:w-64 md:shrink-0 md:border-r lg:w-72`}
+      >
+        <Sidebar
+          machines={machines}
+          views={views}
+          directory={directory}
+          current={here}
+          problem={problem}
+          onAdd={() => setAdding(true)}
+        />
+      </aside>
+      <main className={`${home ? "hidden md:flex" : "flex"} min-w-0 flex-1 flex-col`}>
+        {tabs.length > 0 && (
+          <div className={`${active ? "flex" : "hidden md:flex"} items-center border-b border-line bg-panel`}>
+            <IconButton label="All sessions" icon="back" className="md:hidden" onClick={() => go("#/")} />
+            <ul className="flex min-w-0 flex-1 overflow-x-auto">
+              {tabs.map((tab) => {
+                const key = keyOf(tab);
+                const name = nameOf(tab);
+                const where = machines.find((known) => known.id === tab.machine)?.name;
+                return (
+                  <li
+                    key={key}
+                    className={`flex shrink-0 items-center border-b-2 ${key === active ? "border-accent" : "border-transparent text-soft"}`}
+                  >
+                    <a
+                      href={key}
+                      aria-current={key === active ? "page" : undefined}
+                      className="flex h-11 max-w-56 items-center gap-2 pl-3 text-sm md:h-10"
+                      title={`${name} on ${where}`}
+                    >
+                      <span className="truncate">{name}</span>
+                      {machines.length > 1 && <span className="truncate text-soft">{where}</span>}
+                      {ringing.has(key) && key !== active && (
+                        <span className="size-2 rounded-full bg-warn" role="img" aria-label="Bell" />
+                      )}
+                    </a>
+                    <IconButton label={`Close tab ${name}`} icon="close" onClick={() => close(tab)} />
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+        <div className="relative min-h-0 flex-1">
+          {tabs.map((tab) => {
+            const key = keyOf(tab);
+            return (
+              <TerminalPane
+                key={key}
+                machine={tab.machine}
+                session={tab.session}
+                active={key === active}
+                onBell={() => setRinging((current) => new Set(current).add(key))}
+                onLeave={() => close(tab)}
+                refused={refused}
+              />
+            );
+          })}
+          {!active && (
+            <div className="relative h-full bg-page">
+              {route.page === "settings" && <Settings user={user} version={version} onSignedOut={onSignedOut} />}
+              {route.page === "machine" &&
+                (machine ? (
+                  <MachinePage key={machine.id} machine={machine} me={user.id} onChanged={refresh} />
+                ) : (
+                  <Page title="Machine not found">
+                    <p className="text-sm text-soft">It was removed, or is no longer shared with you.</p>
+                  </Page>
+                ))}
+              {home && <Empty hasMachines={machines.length > 0} />}
+            </div>
+          )}
+          {active && !machine && (
+            <div className="absolute inset-0 bg-page">
+              <Page title="Machine not found">
+                <p className="text-sm text-soft">It was removed, or is no longer shared with you.</p>
+              </Page>
+            </div>
+          )}
+        </div>
+      </main>
+      {adding && <AddMachine machines={machines} onClose={() => setAdding(false)} />}
+    </div>
+  );
+}
+
+function Empty({ hasMachines }: { hasMachines: boolean }) {
+  return (
+    <div className="grid h-full place-content-center gap-2 p-8 text-center">
+      <h1 className="font-semibold">{hasMachines ? "Choose a session" : "No machines yet"}</h1>
+      <p className="max-w-sm text-sm text-balance text-soft">
+        {hasMachines
+          ? "Open one from the list, or create a new one with the plus button next to a machine."
+          : "Add a machine from the list to see its terminal sessions here."}
+      </p>
+    </div>
+  );
+}
+
+const STORAGE = "tabs";
+
+/** Open terminals, remembered for this browser tab only. */
+function useTabs(route: { machine: string; session: string | null } | null, machines: Machine[] | null) {
+  const [stored, setStored] = useState<Tab[]>(() => {
+    try {
+      return (JSON.parse(sessionStorage.getItem(STORAGE) ?? "[]") as Tab[]).filter((t) => t.machine && t.session);
+    } catch {
+      return [];
+    }
+  });
+  const current = route?.session ? { machine: route.machine, session: route.session } : null;
+  const known = current && stored.some((tab) => keyOf(tab) === keyOf(current));
+  // Adjusting state while rendering avoids a frame without the new terminal.
+  if (current && !known && machines?.some((machine) => machine.id === current.machine)) {
+    setStored([...stored, current]);
+  }
+  const tabs = stored.filter((tab) => machines?.some((machine) => machine.id === tab.machine));
+  const latest = useRef(tabs);
+  useEffect(() => {
+    latest.current = tabs;
+    if (machines) sessionStorage.setItem(STORAGE, JSON.stringify(tabs));
+  });
+  const close = useCallback((tab: Tab) => {
+    const index = latest.current.findIndex((other) => keyOf(other) === keyOf(tab));
+    const rest = latest.current.filter((other) => keyOf(other) !== keyOf(tab));
+    const open = parseRoute(location.hash);
+    if (open.page === "machine" && open.machine === tab.machine && open.session === tab.session) {
+      const next = rest[Math.min(index, rest.length - 1)];
+      history.replaceState(null, "", next ? keyOf(next) : "#/");
+      dispatchEvent(new HashChangeEvent("hashchange"));
+    }
+    setStored(rest);
+  }, []);
+  return { tabs, close };
+}
+
+/** iOS lays the keyboard over the page; keep the prompt above it. */
+function useKeyboardInset() {
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const update = () =>
+      document.documentElement.style.setProperty("--visible-height", `${Math.round(viewport.height)}px`);
+    update();
+    viewport.addEventListener("resize", update);
+    return () => viewport.removeEventListener("resize", update);
+  }, []);
+}
+
+function without(set: ReadonlySet<string>, key: string): ReadonlySet<string> {
+  const copy = new Set(set);
+  copy.delete(key);
+  return copy;
+}

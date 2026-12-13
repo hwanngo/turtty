@@ -83,7 +83,10 @@ async fn a_browser_reaches_a_shell_and_resumes_after_losing_its_connection() {
 
     let tmux_socket = format!("tbtest-e2e-{}", std::process::id());
     let _cleanup = Cleanup(tmux_socket.clone());
-    let tmux = Tmux { server_args: vec!["-L".into(), tmux_socket.into()], ..Tmux::default() };
+    let tmux = Tmux {
+        server_args: ["-f", "/dev/null", "-L", &tmux_socket].map(Into::into).into(),
+        ..Tmux::default()
+    };
     let presets = vec![Preset {
         name: "Shell".into(),
         kind: PresetKind::Tmux { command: vec!["sh".into()], directory: None },

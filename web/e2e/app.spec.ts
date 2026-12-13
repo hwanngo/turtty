@@ -1,0 +1,138 @@
+import { devices } from "@playwright/test";
+import { becomeOwner, expect, newSession, rows, terminal, test, type, withPasskeys } from "./hub";
+
+test("signs out and back in with a passkey", async ({ owner }) => {
+  await owner.getByRole("button", { name: "Settings" }).click();
+  await owner.getByRole("button", { name: "Sign out", exact: true }).click();
+  await owner.getByRole("button", { name: "Sign in with a passkey" }).click();
+  await expect(owner.getByRole("heading", { name: "Passkeys" })).toBeVisible();
+});
+
+test("runs commands and continues without losing output after a disconnect", async ({ owner, hub }) => {
+  await newSession(owner, "work");
+  await type(owner, "echo he''llo");
+  await expect(rows(owner)).toContainText("hello");
+
+  const shell = "for i in $(seq 1 12); do echo tick-$i; sleep 0.25; done; echo do''ne";
+  await type(owner, shell);
+  await expect(rows(owner)).toContainText("tick-2");
+  // Restarting the hub cuts the browser and the service off at once.
+  await hub.stop("SIGKILL");
+  await expect(terminal(owner)).toHaveAttribute("data-state", "connecting");
+  expect(hub.tmux("list-sessions", "-F", "#{session_name}")).toBe("work");
+  await hub.start();
+  await expect(terminal(owner)).toHaveAttribute("data-state", "live", { timeout: 20_000 });
+  await expect(rows(owner)).toContainText("done");
+  await type(owner, "echo ba''ck");
+  await expect(rows(owner)).toContainText("back");
+});
+
+test("resumes in place when only the browser loses its connection", async ({ owner }) => {
+  const sockets: { close: () => Promise<void> }[] = [];
+  let blocked = false;
+  await owner.routeWebSocket(/\/ws\//, async (socket) => {
+    if (blocked) return void (await socket.close({ code: 1012 }));
+    const server = socket.connectToServer();
+    sockets.push({
+      close: async () => {
+        await server.close();
+        await socket.close({ code: 1012 });
+      },
+    });
+  });
+  await owner.reload();
+  await newSession(owner, "resume");
+  await type(owner, "clear; for i in $(seq 1 15); do echo n-$i-n; sleep 0.2; done; echo do''ne");
+  await expect(rows(owner)).toContainText("n-2-n");
+  blocked = true;
+  for (const socket of sockets.splice(0)) await socket.close();
+  await expect(terminal(owner)).toHaveAttribute("data-state", "connecting");
+  await owner.waitForTimeout(1000);
+  blocked = false;
+  await expect(terminal(owner)).toHaveAttribute("data-state", "live", { timeout: 15_000 });
+  await expect(rows(owner)).toContainText("done");
+  const text = await rows(owner).innerText();
+  const seen = [...text.matchAll(/n-(\d+)-n/g)].map((match) => Number(match[1]));
+  expect(seen).toEqual(Array.from({ length: 15 }, (_, i) => i + 1));
+});
+
+test("shares a machine for watching, then takes access away", async ({ owner, browser }) => {
+  await newSession(owner, "shared");
+  await type(owner, "echo se''cret");
+  await owner.getByRole("navigation").getByRole("link").first().click();
+  await owner.getByRole("button", { name: "Share", exact: true }).click();
+  await owner.getByRole("button", { name: "Create an invitation link" }).click();
+  const link = await owner.locator("dialog code").innerText();
+  await owner.getByRole("button", { name: "Close", exact: true }).click();
+
+  const context = await browser.newContext();
+  const guest = await withPasskeys(context);
+  await guest.goto(link);
+  await expect(guest.getByRole("heading")).toContainText("Owner invites you to watch");
+  await guest.getByLabel("Your name").fill("Guest");
+  await guest.getByRole("button", { name: "Create a passkey" }).click();
+  await guest.getByRole("link", { name: "shared" }).click();
+  await expect(rows(guest)).toContainText("secret");
+  await expect(guest.getByText("You are watching")).toBeVisible();
+  await expect(guest.getByRole("button", { name: /New session/ })).toHaveCount(0);
+  await type(guest, "echo in''truder");
+
+  await owner.reload();
+  await expect(owner.getByText("Guest", { exact: true })).toBeVisible();
+  await owner.getByRole("button", { name: "Remove Guest" }).click();
+  await owner.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(guest.getByText("Machine not found")).toBeVisible({ timeout: 10_000 });
+  await owner.getByRole("navigation").getByRole("link", { name: "shared" }).click();
+  await expect(rows(owner)).toContainText("secret");
+  await expect(rows(owner)).not.toContainText("intruder");
+  await context.close();
+});
+
+test("ends a session", async ({ owner, hub }) => {
+  await newSession(owner, "short");
+  await owner.getByRole("button", { name: "End short" }).click();
+  await owner.getByRole("button", { name: "End session" }).click();
+  await expect(owner.getByText("This session has ended.")).toBeVisible();
+  await owner.getByRole("button", { name: "Close tab", exact: true }).click();
+  await expect(terminal(owner)).toHaveCount(0);
+  expect(() => hub.tmux("has-session", "-t", "short")).toThrow();
+});
+
+test("asks before a program fills the clipboard", async ({ owner }) => {
+  await newSession(owner, "copy");
+  await type(owner, "printf '\\033Ptmux;\\033\\033]52;c;aGk=\\007\\033\\\\'; tmux set-buffer -w 'from tmux'");
+  await expect(owner.getByText("The session wants to copy")).toBeVisible();
+  await owner.getByRole("button", { name: "Ignore" }).click();
+  await expect(owner.getByText("The session wants to copy")).toHaveCount(0);
+});
+
+test("adds another machine and opens its session", async ({ owner, hub }) => {
+  await owner.getByRole("button", { name: "Add a machine" }).click();
+  await owner.getByRole("button", { name: "Create a pairing code" }).click();
+  const command = await owner.locator("dialog code").nth(1).innerText();
+  const remote = hub.startAgent(command);
+  await expect(owner.getByRole("status")).toContainText("is connected", { timeout: 8_000 });
+  await owner.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(owner.getByRole("navigation").getByRole("img", { name: "Online" })).toHaveCount(2);
+  remote.kill();
+  await expect(owner.getByRole("navigation").getByRole("img", { name: "Offline" })).toHaveCount(1);
+});
+
+test("fits a phone", async ({ hub, browser }) => {
+  const context = await browser.newContext({ ...devices["Pixel 7"] });
+  const phone = await withPasskeys(context);
+  await becomeOwner(phone, hub);
+  await newSession(phone, "pocket");
+  await phone.getByRole("button", { name: "Ctrl", exact: true }).click();
+  await terminal(phone).locator("textarea").focus();
+  await phone.keyboard.type("v");
+  await phone.keyboard.type("x");
+  await type(phone, "");
+  await type(phone, "echo ph''one");
+  await expect(rows(phone)).toContainText("phone");
+  const overflow = await phone.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+  await phone.getByRole("button", { name: "All sessions" }).click();
+  await expect(phone.getByRole("link", { name: "pocket" })).toBeVisible();
+  await context.close();
+});

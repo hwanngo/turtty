@@ -32,7 +32,7 @@ pub struct Resume {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionInfo {
-    /// Opaque and stable for the life of the session, for example `tmux:$3`.
+    /// Opaque and stable for the life of the session, for example `tmux:$3@1700000000`.
     pub id: String,
     pub name: String,
     pub backend: String,

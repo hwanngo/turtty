@@ -274,16 +274,23 @@ impl<D: Db, L: Live> Hub<D, L> {
         detail: &str,
     ) {
         const KEEP: i64 = 90 * 24 * 3600;
+        // A browser opens several connections and an unstable network many more; once an hour says
+        // as much and keeps the log readable.
+        let quiet = if matches!(action, "open" | "connect") { 3600 } else { 0 };
         let result = self
             .db
             .execute(vec![
                 sql!(
-                    "INSERT INTO audit (at, user_id, machine_id, action, detail) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    "INSERT INTO audit (at, user_id, machine_id, action, detail)
+                     SELECT ?1, ?2, ?3, ?4, ?5 WHERE ?6 = 0 OR NOT EXISTS (
+                         SELECT 1 FROM audit WHERE at > ?1 - ?6 AND action = ?4 AND detail = ?5
+                         AND user_id IS ?2 AND machine_id IS ?3)",
                     now,
                     user_id,
                     machine_id,
                     action,
-                    detail
+                    detail,
+                    quiet
                 ),
                 sql!("DELETE FROM audit WHERE at < ?1", now - KEEP),
             ])

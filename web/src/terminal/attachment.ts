@@ -1,0 +1,190 @@
+import { type ServiceMessage, type TermSize, decodeOutput, encodeInput } from "../protocol";
+import type { MachineSocket } from "../socket";
+
+const ACK_BYTES = 32 * 1024;
+const ACK_DELAY = 250;
+
+export type AttachmentState =
+  | { kind: "connecting" }
+  | { kind: "offline" }
+  | { kind: "live" }
+  | { kind: "detached" }
+  | { kind: "ended" }
+  | { kind: "failed"; message: string };
+
+/** What the attachment needs from a terminal; xterm.js in the app, a fake in tests. */
+export interface Screen {
+  size(): TermSize;
+  /** Calls `done` once the bytes have been drawn. */
+  write(bytes: Uint8Array, done: () => void): void;
+  reset(): void;
+  resize(size: TermSize): void;
+}
+
+type Link = Pick<MachineSocket, "send" | "sendBinary" | "restart">;
+
+/**
+ * Follows one session through reconnects. It counts every byte received, so after a break it can
+ * ask the service to continue exactly where it stopped.
+ */
+export class Attachment {
+  state: AttachmentState = { kind: "connecting" };
+  viewer = false;
+  private epoch: string | null = null;
+  private received = 0;
+  private rendered = 0;
+  private acknowledged = 0;
+  private liveFrom = 0;
+  private request = 0;
+  private attached = false;
+  private ackTimer: ReturnType<typeof setTimeout> | undefined;
+  private readonly session: string;
+  private readonly screen: Screen;
+  private readonly link: () => Link;
+  private readonly changed: () => void;
+  private readonly notify: (message: string) => void;
+
+  constructor(
+    session: string,
+    screen: Screen,
+    link: () => Link,
+    changed: () => void,
+    notify: (message: string) => void,
+  ) {
+    this.session = session;
+    this.screen = screen;
+    this.link = link;
+    this.changed = changed;
+    this.notify = notify;
+  }
+
+  /** Whether output from before this attachment is still being drawn. */
+  get replaying(): boolean {
+    return this.rendered < this.liveFrom;
+  }
+
+  message(message: ServiceMessage) {
+    switch (message.type) {
+      case "machine_status":
+        this.viewer = message.role === "viewer";
+        this.attached = false;
+        if (message.online) this.attach();
+        else this.set({ kind: "offline" });
+        break;
+      case "attached":
+        if (message.request_id !== this.request) return;
+        if (message.reset) {
+          this.screen.reset();
+          this.epoch = message.epoch;
+          this.received = this.rendered = message.offset;
+        }
+        this.acknowledged = message.offset;
+        this.liveFrom = message.live_from;
+        this.attached = true;
+        if (this.viewer) this.screen.resize(message.size);
+        this.set({ kind: "live" });
+        break;
+      case "resized":
+        if (this.viewer) this.screen.resize(message.size);
+        break;
+      case "detached":
+        this.end({ kind: "detached" });
+        break;
+      case "session_ended":
+        this.end({ kind: "ended" });
+        break;
+      case "error":
+        if (message.request_id === null) this.notify(message.message);
+        else if (message.request_id !== this.request) return;
+        else if (message.code === "not_found") this.end({ kind: "ended" });
+        else if (message.code !== "machine_offline") this.end({ kind: "failed", message: message.message });
+        break;
+    }
+  }
+
+  data(buffer: ArrayBuffer) {
+    const frame = decodeOutput(buffer);
+    if (!frame || !this.attached) return;
+    if (frame.offset !== this.received) {
+      // Never show a stream with a gap; resume from what is known to be right.
+      this.link().restart();
+      return;
+    }
+    this.received += frame.payload.length;
+    const { epoch, received } = this;
+    this.screen.write(frame.payload, () => {
+      if (epoch !== this.epoch) return;
+      this.rendered = received;
+      this.acknowledge();
+    });
+  }
+
+  /** Sends what the terminal emitted. Returns false if it was dropped. */
+  input(bytes: Uint8Array): boolean {
+    // While old output is replayed, xterm.js answers old queries; those answers would reach the
+    // shell as if typed.
+    if (this.viewer || !this.attached || this.replaying) return false;
+    return encodeInput(bytes).every((frame) => this.link().sendBinary(frame));
+  }
+
+  resized(size: TermSize) {
+    if (!this.viewer && this.attached) this.link().send({ type: "resize", size });
+  }
+
+  lost() {
+    this.attached = false;
+    clearTimeout(this.ackTimer);
+    this.ackTimer = undefined;
+    if (this.state.kind === "live" || this.state.kind === "offline") this.set({ kind: "connecting" });
+  }
+
+  /** Starts over after the client was detached or failed. */
+  reattach() {
+    this.epoch = null;
+    this.attach();
+  }
+
+  dispose() {
+    clearTimeout(this.ackTimer);
+  }
+
+  private attach() {
+    if (this.state.kind === "ended") return;
+    this.request += 1;
+    this.set({ kind: "connecting" });
+    this.link().send({
+      type: "attach",
+      request_id: this.request,
+      session: this.session,
+      size: this.screen.size(),
+      resume: this.epoch === null ? null : { epoch: this.epoch, offset: this.received },
+    });
+  }
+
+  private end(state: AttachmentState) {
+    this.attached = false;
+    this.epoch = null;
+    this.set(state);
+  }
+
+  private acknowledge() {
+    const pending = this.rendered - this.acknowledged;
+    if (!this.attached || pending <= 0) return;
+    if (pending >= ACK_BYTES) this.sendAck();
+    else this.ackTimer ??= setTimeout(() => this.sendAck(), ACK_DELAY);
+  }
+
+  private sendAck() {
+    clearTimeout(this.ackTimer);
+    this.ackTimer = undefined;
+    if (!this.attached || this.rendered <= this.acknowledged) return;
+    this.acknowledged = this.rendered;
+    this.link().send({ type: "ack", offset: this.rendered });
+  }
+
+  private set(state: AttachmentState) {
+    this.state = state;
+    this.changed();
+  }
+}
+

@@ -53,7 +53,16 @@ impl Server {
     }
 
     fn id(&self, name: &str) -> String {
-        format!("tmux:{}", self.tmux(&["display-message", "-p", "-t", &format!("={name}:"), "#{session_id}"]))
+        format!(
+            "tmux:{}",
+            self.tmux(&[
+                "display-message",
+                "-p",
+                "-t",
+                &format!("={name}:"),
+                "#{session_id}@#{session_created}"
+            ])
+        )
     }
 
     fn window(&self) -> String {
@@ -65,7 +74,10 @@ impl Server {
     }
 
     fn engine(&self, limits: Limits, max_role: Role) -> mpsc::Sender<Connection> {
-        let tmux = Tmux { server_args: vec!["-L".into(), self.socket.clone().into()], ..Tmux::default() };
+        let tmux = Tmux {
+            server_args: ["-f", "/dev/null", "-L", &self.socket].map(Into::into).into(),
+            ..Tmux::default()
+        };
         let presets = vec![Preset {
             name: "tmux".into(),
             kind: PresetKind::Tmux { command: Vec::new(), directory: None },

@@ -162,10 +162,12 @@ fn connect(identity: Identity, address: String, config: &Config) -> impl Future<
 async fn serve(options: Serve, identities: &Identities, config: Config) -> Result<(), Error> {
     let tls = options.tls_cert.zip(options.tls_key).map(|(certificate, key)| Tls { certificate, key });
     let secure = tls.is_some();
+    let database = database(options.data_dir)?;
+    let setup_link = database.with_file_name("setup-link");
     let server = Server::bind(hub_native::Config {
         public_url: options.public_url,
         listen: options.listen,
-        database: database(options.data_dir)?,
+        database,
         tls,
         behind_proxy: options.behind_proxy,
     })
@@ -174,7 +176,7 @@ async fn serve(options: Serve, identities: &Identities, config: Config) -> Resul
     let origin = hub.origin().to_owned();
     tracing::info!(address = %server.address()?, public_url = %origin, "hub is ready");
     if let Some(code) = server.first_setup_code().await? {
-        announce_setup(&origin, &code);
+        announce_setup(&origin, &code, &setup_link);
     }
     let mut tasks = JoinSet::new();
     if !options.hub_only {
@@ -235,27 +237,20 @@ async fn local_identity(
 
 /// Shown on the terminal, or left in a private file when nobody is watching, so that it never
 /// reaches a service log.
-fn announce_setup(origin: &str, code: &str) {
+fn announce_setup(origin: &str, code: &str, file: &std::path::Path) {
     use std::io::{IsTerminal, Write};
     use std::os::unix::fs::OpenOptionsExt;
+    let link = format!("{origin}/#/join/{code}");
     if std::io::stdout().is_terminal() {
-        println!(
-            "\nOpen {origin}/#/join/{code}\nto create the owner account. The code works once, for an hour.\n"
-        );
-    } else {
-        // `mode` applies only to a new file, so an old one goes first.
-        let written = home().and_then(|home| {
-            let path = home.join(".tmux-browser-setup-code");
-            let _ = std::fs::remove_file(&path);
-            let mut file =
-                std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?;
-            writeln!(file, "{origin}/#/join/{code}")?;
-            Ok(path)
-        });
-        match written {
-            Ok(path) => tracing::info!(file = %path.display(), "wrote a link for creating the owner account"),
-            Err(_) => tracing::warn!("run `tmux-browser setup-code` to create the owner account"),
-        }
+        println!("\nOpen {link}\nto create the owner account. The link works once, for an hour.\n");
+        return;
+    }
+    // `mode` applies only to a new file, so an old one goes first.
+    let _ = std::fs::remove_file(file);
+    let written = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(file);
+    match written.and_then(|mut file| writeln!(file, "{link}")) {
+        Ok(()) => tracing::info!(file = %file.display(), "wrote a link for creating the owner account"),
+        Err(error) => tracing::warn!(%error, "run `tmux-browser setup-code` to create the owner account"),
     }
 }
 
