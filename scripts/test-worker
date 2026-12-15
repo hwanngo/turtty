@@ -1,0 +1,17 @@
+#!/bin/sh
+# Runs the conformance suite against the Cloudflare hub in wrangler's local runtime.
+set -eu
+cd "$(dirname "$0")/.."
+state=$(mktemp -d)
+port=${PORT:-8797}
+code=CONFORMANCECONFORMANCE23
+cargo build -q -p conformance --example hub
+scripts/worker-dev "$port" "$state" "$code" >"$state/log" 2>&1 &
+trap 'pkill -P $! 2>/dev/null || true; kill $! 2>/dev/null || true; rm -rf "$state"' EXIT
+tries=0
+until curl -sf "http://localhost:$port/healthz" >/dev/null; do
+  tries=$((tries + 1))
+  if [ "$tries" -gt 300 ]; then cat "$state/log"; exit 1; fi
+  sleep 1
+done
+target/debug/examples/hub "http://localhost:$port" "$code" || { tail -40 "$state/log"; exit 1; }

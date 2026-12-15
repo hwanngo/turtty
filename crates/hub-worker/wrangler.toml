@@ -1,0 +1,36 @@
+name = "tmux-browser"
+main = "build/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+[build]
+command = "../../scripts/build-worker"
+watch_dir = ["src", "../hub-core/src", "../protocol/src"]
+
+# Set this when you use your own domain. Passkeys are bound to it, so changing it later means
+# everyone has to register again. Without it, the hub uses the address it is opened at.
+# [vars]
+# PUBLIC_URL = "https://terminal.example.com"
+
+[assets]
+directory = "../../web/dist"
+binding = "ASSETS"
+# The Worker adds the security headers.
+run_worker_first = true
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "tmux-browser"
+migrations_dir = "../../migrations"
+
+[observability]
+enabled = true

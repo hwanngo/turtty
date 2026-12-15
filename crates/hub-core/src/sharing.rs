@@ -66,7 +66,7 @@ impl<D: Db, L: Live> Hub<D, L> {
         }
         let grant = grant_statement(&code, machine_id, role_name(role), &session.user_id, req.now);
         let changed = self.db.execute(vec![grant, code.consume(req.now)]).await?;
-        if changed != [1, 1] {
+        if changed != [true, true] {
             return Err(ApiError::Conflict("that code has just been used".into()));
         }
         // The invitation may have changed a role the user already had.
@@ -119,7 +119,7 @@ impl<D: Db, L: Live> Hub<D, L> {
                 user_id
             )])
             .await?;
-        if changed != [1] {
+        if changed != [true] {
             return Err(ApiError::NotFound);
         }
         self.revoke_member(machine_id, user_id).await;
@@ -146,7 +146,7 @@ impl<D: Db, L: Live> Hub<D, L> {
                 user_id
             )])
             .await?;
-        if changed != [1] {
+        if changed != [true] {
             return Err(ApiError::NotFound);
         }
         self.revoke_member(machine_id, user_id).await;
@@ -200,7 +200,7 @@ impl<D: Db, L: Live> Hub<D, L> {
         let owned: Vec<Machine> =
             all(&self.db, sql!("SELECT id FROM machines WHERE owner_id = ?1", id)).await?;
         let reachable = self.accessible_machines(id).await?;
-        if self.db.execute(vec![sql!("DELETE FROM users WHERE id = ?1", id)]).await? != [1] {
+        if self.db.execute(vec![sql!("DELETE FROM users WHERE id = ?1", id)]).await? != [true] {
             return Err(ApiError::NotFound);
         }
         let user = Some(id.to_owned());

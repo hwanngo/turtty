@@ -70,7 +70,7 @@ impl<D: Db, L: Live> Hub<D, L> {
                 code.consume(req.now),
             ])
             .await?;
-        if changed != [1, 1] {
+        if changed != [true, true] {
             return Err(ApiError::Conflict("that code has just been used".into()));
         }
         self.record(req.now, code.user_id.as_deref(), Some(&id), "pair", &hostname).await;
@@ -91,7 +91,12 @@ impl<D: Db, L: Live> Hub<D, L> {
                 now + 60
             )])
             .await?;
-        Ok((changed == [1]).then_some(code))
+        Ok((changed == [true]).then_some(code))
+    }
+
+    pub async fn has_machine(&self, machine_id: &str) -> Result<bool, crate::DbError> {
+        let rows = self.db.query(sql!("SELECT id FROM machines WHERE id = ?1", machine_id)).await?;
+        Ok(!rows.is_empty())
     }
 
     /// Verifies a machine's answer to `challenge` and returns the negotiated protocol version.

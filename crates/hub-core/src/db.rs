@@ -62,9 +62,10 @@ pub struct DbError(pub String);
 pub trait Db: Send + Sync {
     fn query(&self, statement: Statement) -> impl Future<Output = Result<Vec<Row>, DbError>> + Send;
 
-    /// Runs the statements in one transaction and returns the rows each one changed. D1 offers no
-    /// interactive transactions, so conditions must live inside the statements.
-    fn execute(&self, statements: Vec<Statement>) -> impl Future<Output = Result<Vec<u64>, DbError>> + Send;
+    /// Runs the statements in one transaction and returns whether each one changed anything. Not how
+    /// many rows, because D1 also counts those removed by cascades. D1 offers no interactive
+    /// transactions either, so conditions must live inside the statements.
+    fn execute(&self, statements: Vec<Statement>) -> impl Future<Output = Result<Vec<bool>, DbError>> + Send;
 }
 
 pub(crate) async fn all<T: DeserializeOwned>(db: &impl Db, statement: Statement) -> Result<Vec<T>, DbError> {

@@ -140,13 +140,13 @@ impl Db for Sqlite {
         .await
     }
 
-    async fn execute(&self, statements: Vec<Statement>) -> Result<Vec<u64>, DbError> {
+    async fn execute(&self, statements: Vec<Statement>) -> Result<Vec<bool>, DbError> {
         self.run(move |connection| {
             let transaction = connection.transaction()?;
             let mut changed = Vec::with_capacity(statements.len());
             for statement in &statements {
                 let mut prepared = transaction.prepare_cached(statement.sql)?;
-                changed.push(prepared.execute(rusqlite::params_from_iter(bind(statement)))? as u64);
+                changed.push(prepared.execute(rusqlite::params_from_iter(bind(statement)))? > 0);
             }
             transaction.commit()?;
             Ok(changed)
@@ -179,6 +179,6 @@ mod tests {
             |id: &str| sql!("INSERT INTO users (id, name, is_admin, created_at) VALUES (?1, ?1, 0, 0)", id);
         assert!(db.execute(vec![add("a"), add("a")]).await.is_err());
         assert!(db.query(sql!("SELECT * FROM users")).await.unwrap().is_empty());
-        assert_eq!(db.execute(vec![add("a")]).await.unwrap(), [1]);
+        assert_eq!(db.execute(vec![add("a")]).await.unwrap(), [true]);
     }
 }

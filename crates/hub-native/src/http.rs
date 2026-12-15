@@ -40,6 +40,7 @@ struct Assets;
 pub fn router(hub: App) -> Router {
     let csp = hub_core::content_security_policy(hub.origin());
     let csp = HeaderValue::from_str(&csp).expect("an origin is a valid header value");
+    let secure = hub.origin().starts_with("https://");
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/api/{*path}", any(api))
@@ -52,6 +53,12 @@ pub fn router(hub: App) -> Router {
             headers.insert(header::CONTENT_SECURITY_POLICY, csp.clone());
             for (name, value) in hub_core::SECURITY_HEADERS {
                 headers.insert(*name, HeaderValue::from_static(value));
+            }
+            if secure {
+                headers.insert(
+                    header::STRICT_TRANSPORT_SECURITY,
+                    HeaderValue::from_static(hub_core::STRICT_TRANSPORT_SECURITY),
+                );
             }
             std::future::ready(response)
         }))

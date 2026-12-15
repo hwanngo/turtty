@@ -11,7 +11,8 @@ import { Sidebar } from "./ui/Sidebar";
 import { Join, SignIn } from "./ui/Welcome";
 import { Button, IconButton, Problem } from "./ui/kit";
 
-const MACHINES_EVERY = 15_000;
+/** Only for newly shared machines; whether one is online arrives over its connection. */
+const MACHINES_EVERY = 60_000;
 /** While somebody is waiting for a machine to appear. */
 const MACHINES_SOON = 2_000;
 

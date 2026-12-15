@@ -1,0 +1,9 @@
+#!/bin/sh
+# Runs the Cloudflare hub locally with a throwaway database.
+# Usage: scripts/worker-dev <port> <state directory> <setup code>
+set -eu
+cd "$(dirname "$0")/../crates/hub-worker"
+export WRANGLER_SEND_METRICS=false CI=1
+wrangler=./node_modules/.bin/wrangler
+"$wrangler" d1 migrations apply DB --local --persist-to "$2" >/dev/null
+exec "$wrangler" dev --port "$1" --persist-to "$2" --var "SETUP_CODE:$3" --show-interactive-dev-session=false

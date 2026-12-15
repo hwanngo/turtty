@@ -1,0 +1,34 @@
+diff --git a/src/core.rs b/src/core.rs
+index 23acff5..9d8db77 100644
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -396,7 +396,7 @@ impl WebauthnCore {
+             allow_synchronised_authenticators,
+         } = state;
+         let chal: ChallengeRef = challenge;
+-        let current_time = SystemTime::now();
++        let current_time = crypto_glue::time::now();
+ 
+         // send to register_credential_internal
+         let credential = self.register_credential_internal(
+diff --git a/src/interface.rs b/src/interface.rs
+index eb39184..e61532f 100644
+--- a/src/interface.rs
++++ b/src/interface.rs
+@@ -17,7 +17,6 @@ use serde_with::{
+ };
+ use std::collections::BTreeMap;
+ use std::fmt;
+-use std::time::SystemTime;
+ use uuid::Uuid;
+ use webauthn_rs_proto::cose::*;
+ use webauthn_rs_proto::extensions::*;
+@@ -361,7 +360,7 @@ impl Credential {
+         &'_ self,
+         ca_list: &'a AttestationCaList,
+     ) -> Result<Option<&'a AttestationCa>, WebauthnError> {
+-        let current_time = SystemTime::now();
++        let current_time = crypto_glue::time::now();
+         verify_attestation_ca_chain(&self.attestation.data, ca_list, current_time)
+     }
+ }

@@ -15,7 +15,7 @@ export class TestHub {
   private readonly agents: ChildProcess[] = [];
   private log = "";
   origin = "";
-  private port = 0;
+  protected port = 0;
 
   async start() {
     if (!this.port) {
@@ -87,7 +87,7 @@ export class TestHub {
   }
 }
 
-function freePort(): Promise<number> {
+export function freePort(): Promise<number> {
   return new Promise((done) => {
     const server = createServer().listen(0, "127.0.0.1", () => {
       const address = server.address();

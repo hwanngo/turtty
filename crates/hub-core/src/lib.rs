@@ -106,6 +106,9 @@ pub const SECURITY_HEADERS: &[(&str, &str)] = &[
     ("permissions-policy", "camera=(), microphone=(), geolocation=()"),
 ];
 
+/// Sent only over HTTPS.
+pub const STRICT_TRANSPORT_SECURITY: &str = "max-age=31536000";
+
 /// Any script running on our pages can type into a shell, so only our own files may load.
 /// Inline styles are allowed because xterm.js creates `<style>` elements. The WebSocket origin is
 /// spelled out because not every browser covers it with `'self'`.

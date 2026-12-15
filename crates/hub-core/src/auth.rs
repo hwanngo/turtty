@@ -155,7 +155,7 @@ impl<D: Db, L: Live> Hub<D, L> {
         }
         statements.push(code.consume(req.now));
         let changed = self.db.execute(statements).await?;
-        if changed.last() != Some(&1) || changed.get(passkey_statement) != Some(&1) {
+        if changed.last() != Some(&true) || changed.get(passkey_statement) != Some(&true) {
             return Err(ApiError::Conflict("that code has just been used".into()));
         }
 
@@ -297,7 +297,7 @@ impl<D: Db, L: Live> Hub<D, L> {
                 &session.user_id
             )])
             .await?;
-        if changed != [1] {
+        if changed != [true] {
             return Err(ApiError::Conflict("keep at least one passkey, or you could not sign in".into()));
         }
         // Its sessions went with it. Other sockets reconnect on their own.
