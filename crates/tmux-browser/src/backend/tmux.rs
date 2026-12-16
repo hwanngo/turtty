@@ -29,7 +29,8 @@ impl Default for Tmux {
 impl Tmux {
     fn command(&self) -> Command {
         let mut command = Command::new(&self.program);
-        command.args(&self.server_args).env_remove("TMUX");
+        // `-u` because a service often runs without a locale, and tmux would then mangle names.
+        command.args(&self.server_args).arg("-u").env_remove("TMUX");
         command
     }
 
@@ -53,12 +54,12 @@ impl Tmux {
         let mut command = match self.launcher.split_first() {
             Some((launcher, args)) => {
                 let mut command = Command::new(launcher);
-                command.args(args).arg(&self.program).args(&self.server_args).env_remove("TMUX");
+                command.args(args).arg(&self.program).args(&self.server_args).arg("-u").env_remove("TMUX");
                 command
             }
             None => self.command(),
         };
-        command.args(["-u", "new-session", "-d", "-P", "-F", SESSION_FORMAT, "-s", name]);
+        command.args(["new-session", "-d", "-P", "-F", SESSION_FORMAT, "-s", name]);
         if let Some(directory) = directory.map(Path::to_owned).or_else(std::env::home_dir) {
             command.arg("-c").arg(directory);
         }

@@ -1,0 +1,24 @@
+#!/bin/sh
+# The vendored passkey crate must be the published one plus the committed patch, and both hubs
+# must use the same version.
+set -eu
+cd "$(dirname "$0")/.."
+name=webauthn-rs-core
+version=0.6.3
+sum=3e2fc6468ea579afe16689604ef2122e7098ab69c5436e0089c024f06d0564e9
+grep -A3 "name = \"$name\"" Cargo.lock | grep -q "checksum = \"$sum\"" ||
+  { echo "Cargo.lock uses another $name; update the vendored copy as well"; exit 1; }
+cargo fetch --locked --quiet
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+crate=$(find "${CARGO_HOME:-$HOME/.cargo}/registry/cache" -name "$name-$version.crate" | head -1)
+echo "$sum  $crate" | shasum -a 256 -c - >/dev/null
+tar -xzf "$crate" -C "$work"
+patch -s -p1 -d "$work/$name-$version" <crates/hub-worker/vendor/$name.patch
+diff -r -x Cargo.lock -x Cargo.toml.orig -x .cargo_vcs_info.json \
+  "$work/$name-$version" "crates/hub-worker/vendor/$name"
+grep -A2 "name = \"$name\"" crates/hub-worker/Cargo.lock | grep -q "version = \"$version\"" ||
+  { echo "the Worker's lockfile uses another version"; exit 1; }
+if grep -A3 "name = \"$name\"" crates/hub-worker/Cargo.lock | grep -q '^source'; then
+  echo "the Worker does not use the vendored copy"; exit 1
+fi

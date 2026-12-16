@@ -63,7 +63,7 @@ impl Passkey {
             }
         };
         let passkey = Self { key, id: random(), user: options["user"]["id"].as_str().unwrap().to_owned() };
-        let point = passkey.key.verifying_key().to_encoded_point(false);
+        let point = passkey.key.verifying_key().to_sec1_point(false);
         let mut data = auth_data(origin, USER_PRESENT | USER_VERIFIED | HAS_CREDENTIAL, fault);
         data.extend([0; 16]);
         data.extend(16u16.to_be_bytes());

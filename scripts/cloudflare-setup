@@ -1,0 +1,20 @@
+#!/bin/sh
+# Creates the database, the Worker and its setup code in the account wrangler is signed in to.
+set -eu
+cd "$(dirname "$0")/../crates/hub-worker"
+wrangler() { pnpm exec wrangler "$@"; }
+if ! grep -q '^database_id' wrangler.toml; then
+  wrangler d1 create tmux-browser
+  printf 'Paste the database_id shown above: '
+  read -r id
+  case $id in *[!0-9a-f-]* | '') echo "that is not a database id" >&2; exit 1 ;; esac
+  sed -i.bak "s/^database_name = .*/&\\
+database_id = \"$id\"/" wrangler.toml
+  rm wrangler.toml.bak
+fi
+wrangler d1 migrations apply DB --remote
+wrangler deploy
+code=$(LC_ALL=C tr -dc 'A-HJ-NP-Z2-9' </dev/urandom | head -c 27)
+printf %s "$code" | wrangler secret put SETUP_CODE
+echo
+echo "Open <the address above>/#/join/$code to create the owner account. The link works once."

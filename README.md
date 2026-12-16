@@ -1,0 +1,55 @@
+# tmux-browser
+
+Your tmux sessions, from any browser.
+
+A small service on each Linux or macOS machine connects out to a hub you run yourself. Open the hub's web app on a laptop or a phone, sign in with a passkey, and carry on in the same sessions you left at your desk.
+
+- **No open ports.** Machines only make outbound connections, so they work behind NAT and firewalls.
+- **Survives bad networks.** Output is numbered byte by byte. After a short interruption the terminal continues exactly where it stopped.
+- **Your sessions stay tmux sessions.** Attach from a local terminal at the same time. Closing the browser, or stopping the service, leaves them running.
+- **Sharing.** Invite someone to one machine, to watch or to take control. Withdraw it and they are disconnected at once.
+- **Self-hosted.** Run the hub in your own Cloudflare account, or as a single binary on a private network such as Tailscale or ZeroTier.
+
+## Choose a hub
+
+| | Cloudflare | Direct |
+| --- | --- | --- |
+| Reachable from | Anywhere | Your private network |
+| Runs on | A Worker, D1 and Durable Objects in your account | One binary with SQLite |
+| You need | A Cloudflare account | An HTTPS name, for example from Tailscale |
+
+Both offer the same features and pass the same test suite.
+
+## Start
+
+You need Rust, Node.js 24, pnpm, [just](https://just.systems) and tmux 3.2 or later.
+
+To try it on one machine:
+
+```sh
+just build
+target/release/tmux-browser serve --public-url http://localhost:7681
+```
+
+Open the link it prints to create your account. For a real installation, follow the [setup guide](docs/setup.md).
+
+## Documentation
+
+- [Setup](docs/setup.md): both hubs, machines, services, upgrades, backups and recovery
+- [Configuration and compatibility](docs/compatibility.md): presets, tmux, herdr, DSH, browsers
+- [Security](docs/security.md): what is protected, and what you trust
+- [Architecture](docs/architecture.md): how the parts fit together
+- [Passkeys in the Worker](docs/passkeys.md): why one crate is patched
+
+## Develop
+
+```sh
+just dev        # hub, service and web app with live reload
+just check      # everything a change has to pass
+```
+
+`just` lists all recipes.
+
+## License
+
+MIT. `crates/hub-worker/vendor/webauthn-rs-core` is under MPL-2.0.
