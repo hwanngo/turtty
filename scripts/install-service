@@ -64,8 +64,6 @@ Linux)
     cat <<EOF
 [Unit]
 Description=Terminal sessions in the browser
-After=network-online.target
-Wants=network-online.target
 
 [Service]
 EOF
