@@ -1,5 +1,18 @@
 @import "tailwindcss";
 
+/* Icons that shells, editors and tmux themes print. Downloaded only when one is on screen. */
+@font-face {
+  font-family: "Terminal Symbols";
+  src: url("./fonts/icons.woff2") format("woff2");
+  size-adjust: 80%;
+  unicode-range: U+23FB-23FE, U+2B58, U+E000-E0AF, U+E0D8-F8FF, U+F0000-F1AFF;
+}
+@font-face {
+  font-family: "Terminal Symbols";
+  src: url("./fonts/separators.woff2") format("woff2");
+  unicode-range: U+E0B0-E0D7;
+}
+
 /* Semantic colours; every text pair is at least 4.5:1 in both schemes. */
 :root {
   color-scheme: light dark;
@@ -17,6 +30,8 @@
 }
 
 @theme inline {
+  --font-sans: ui-sans-serif, system-ui, "Terminal Symbols", sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "Terminal Symbols", monospace;
   --color-page: var(--page);
   --color-panel: var(--panel);
   --color-hover: var(--hover);

@@ -114,6 +114,5 @@ Both add a passkey to the owner's account and sign out all of the owner's browse
 | Machine stays offline | Look at the service's log. `authentication failed` means it was removed from the hub: `tmux-browser unpair <hub>`, then pair again |
 | `another tmux-browser process is already serving` | The service is already running |
 | Session list is empty | The service runs as another user, or your tmux uses a custom socket: see [`socket_name`](compatibility.md#tmux) |
-| Boxes instead of icons in the prompt | Install a Nerd Font on the device you are browsing from |
 
 Set `TMUX_BROWSER_LOG=debug` for more detail.

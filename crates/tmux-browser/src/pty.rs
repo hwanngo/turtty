@@ -2,13 +2,15 @@ use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
 };
+use std::time::Duration;
 
 use protocol::TermSize;
 use pty_process::{OwnedReadPty, OwnedWritePty, Pty, Size};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::Child,
-    sync::{Semaphore, mpsc},
+    sync::{Semaphore, mpsc, oneshot},
+    time::timeout,
 };
 
 use crate::backend::{AttachCommand, HERDR_ENVIRONMENT};
@@ -16,6 +18,8 @@ use crate::backend::{AttachCommand, HERDR_ENVIRONMENT};
 const READ_CHUNK: usize = 8 * 1024;
 /// Input waiting for a program that is not reading, per attachment.
 const MAX_QUEUED_INPUT: usize = 1024 * 1024;
+/// How long input waits for a client that starts without printing anything.
+const STARTUP: Duration = Duration::from_secs(1);
 
 #[derive(Debug)]
 pub enum PtyEvent {
@@ -55,8 +59,9 @@ impl PtyClient {
         let (commands, command_rx) = mpsc::unbounded_channel();
         let queued = Arc::new(AtomicUsize::new(0));
         let credit = Arc::new(Semaphore::new(buffer.max(READ_CHUNK)));
-        tokio::spawn(write_loop(write, command_rx, queued.clone()));
-        let reader = tokio::spawn(read_loop(read, child, credit.clone(), epoch, events));
+        let (ready, started) = oneshot::channel();
+        tokio::spawn(write_loop(write, command_rx, queued.clone(), started));
+        let reader = tokio::spawn(read_loop(read, child, credit.clone(), epoch, events, ready));
         Ok(Self { pid, commands, queued, credit, reader })
     }
 
@@ -138,7 +143,9 @@ async fn read_loop(
     credit: Arc<Semaphore>,
     epoch: String,
     events: mpsc::Sender<PtyEvent>,
+    ready: oneshot::Sender<()>,
 ) {
+    let mut ready = Some(ready);
     let mut buffer = vec![0; READ_CHUNK];
     loop {
         let Ok(permit) = credit.acquire_many(READ_CHUNK as u32).await else { break };
@@ -148,6 +155,9 @@ async fn read_loop(
             Ok(0) | Err(_) => break,
             Ok(read) => read,
         };
+        if let Some(ready) = ready.take() {
+            let _ = ready.send(());
+        }
         credit.add_permits(READ_CHUNK - read);
         let event = PtyEvent::Output { epoch: epoch.clone(), bytes: buffer[..read].to_vec() };
         if events.send(event).await.is_err() {
@@ -162,7 +172,10 @@ async fn write_loop(
     mut pty: OwnedWritePty,
     mut commands: mpsc::UnboundedReceiver<Command>,
     queued: Arc<AtomicUsize>,
+    started: oneshot::Receiver<()>,
 ) {
+    // tmux discards what was typed before it has set up its terminal, which its first output follows.
+    let _ = timeout(STARTUP, started).await;
     let mut pending: Vec<u8> = Vec::new();
     loop {
         tokio::select! {

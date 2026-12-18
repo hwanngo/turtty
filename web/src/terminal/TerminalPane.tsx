@@ -36,6 +36,9 @@ const theme = {
   selectionBackground: "#3f5a4a",
 };
 
+const fontFamily =
+  'ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "Terminal Symbols", monospace';
+
 export function TerminalPane({ machine, session, active, onBell, onLeave, refused }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const handle = useRef<Handle | null>(null);
@@ -61,7 +64,7 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
     const terminal = new Terminal({
       allowProposedApi: true,
       cursorBlink: true,
-      fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "Symbols Nerd Font Mono", "JetBrainsMono Nerd Font", "Hack Nerd Font", monospace',
+      fontFamily,
       fontSize: 14,
       macOptionClickForcesSelection: true,
       scrollback: 5000,
@@ -132,10 +135,17 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
       if (!attachment.viewer && element.clientWidth > 0 && element.clientHeight > 0) fit.fit();
     });
     observer.observe(element);
+    // xterm.js remembers how wide each character was in the substitute font. Only a changed option clears that.
+    const remeasure = () => {
+      terminal.options.fontFamily = "monospace";
+      terminal.options.fontFamily = fontFamily;
+    };
+    document.fonts.addEventListener("loadingdone", remeasure);
     handle.current = { terminal, attachment, send };
     return () => {
       handle.current = null;
       observer.disconnect();
+      document.fonts.removeEventListener("loadingdone", remeasure);
       socket.close();
       attachment.dispose();
       terminal.dispose();

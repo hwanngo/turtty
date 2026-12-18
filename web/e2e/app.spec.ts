@@ -106,6 +106,22 @@ test("asks before a program fills the clipboard", async ({ owner }) => {
   await expect(owner.getByText("The session wants to copy")).toHaveCount(0);
 });
 
+test("draws prompt icons without an installed font, and loads them only when needed", async ({ owner }) => {
+  await newSession(owner, "icons");
+  const loaded = () =>
+    owner.evaluate(() =>
+      [...document.fonts].filter((font) => font.family.includes("Terminal Symbols")).map((font) => font.status),
+    );
+  await type(owner, "echo plain");
+  await expect(rows(owner)).toContainText("plain");
+  expect(await loaded()).toEqual(["unloaded", "unloaded"]);
+  // The same four icons as below in UTF-8; the shell of macOS does not know \u.
+  await type(owner, "clear; printf '\\356\\202\\260\\357\\200\\225\\356\\234\\245\\363\\260\\250\\236|end\\n'");
+  await expect(rows(owner)).toContainText("\ue0b0\uf015\ue725\u{f0a1e}|end");
+  await expect.poll(loaded).toEqual(["loaded", "loaded"]);
+  await owner.screenshot({ path: "test-results/icons.png" });
+});
+
 test("adds another machine and opens its session", async ({ owner, hub }) => {
   await owner.getByRole("button", { name: "Add a machine" }).click();
   await owner.getByRole("button", { name: "Create a pairing code" }).click();

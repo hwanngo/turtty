@@ -34,6 +34,7 @@ Version 3.2 or later. Existing sessions appear in the web app, and new ones are 
 - **Viewers** never change the size and cannot type. They do see everything in the session.
 - **Mouse:** `set -g mouse on` lets you scroll and select panes. Hold Shift to select text in the browser instead, or Option on macOS.
 - **Clipboard:** text copied inside tmux reaches the browser with `set -g set-clipboard on`. The page asks before it touches your clipboard. Programs can never read it.
+- **Icons** from Nerd Fonts are included, so nothing has to be installed on the device you browse from.
 - **Scrollback** belongs to tmux. The browser keeps only what it received since the terminal was opened.
 
 ## herdr
