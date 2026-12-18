@@ -1,0 +1,1 @@
+`webauthn-rs-core` 0.6.3 from https://github.com/kanidm/webauthn-rs, with the changes in `webauthn-rs-core.patch`. It is licensed under the [Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/). See [docs/passkeys.md](../../../docs/passkeys.md) for the reason.
