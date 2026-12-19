@@ -47,7 +47,7 @@ jobs:
         run: cargo fmt --check && cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
       - run: scripts/check-vendored
       - run: cargo install --locked cargo-deny@0.22.3 && cargo deny check && cargo deny --manifest-path crates/hub-worker/Cargo.toml check
-      - run: shellcheck $(grep -lE "^#!/bin/(ba)?sh" scripts/*)
+      - run: grep -lE "^#!/bin/(ba)?sh" scripts/* | xargs shellcheck
 
   end-to-end:
     runs-on: ubuntu-24.04
