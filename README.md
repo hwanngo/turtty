@@ -52,4 +52,4 @@ just check      # everything a change has to pass
 
 ## License
 
-MIT. `crates/hub-worker/vendor/webauthn-rs-core` is under MPL-2.0. The icon font in `web/src/fonts` comes from [Nerd Fonts](https://www.nerdfonts.com) 3.5.1; its license is beside it, and `scripts/build-fonts` recreates it.
+MIT. `crates/hub-worker/vendor/webauthn-rs-core` is under MPL-2.0. The icon font in `web/src/fonts` comes from [Nerd Fonts](https://www.nerdfonts.com) 3.5.1; its license is beside it, and `scripts/build-fonts` recreates it. The interface is set in [Hanken Grotesk](https://github.com/marcologous/hanken-grotesk), under the SIL Open Font License.

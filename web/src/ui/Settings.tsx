@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { type Account, type NewCode, type Passkey, type User, api } from "../api";
+import { FONT_SIZES, type Theme, setPrefs, usePrefs } from "../prefs";
 import { inviteLink } from "./Dialogs";
-import { Page, Row, Section } from "./Page";
-import { Button, Confirm, CopyText, Dialog, Problem, When, useAction } from "./kit";
+import { List, Page, Row, Section } from "./Page";
+import { Avatar, Badge, Button, Choice, Confirm, CopyText, Dialog, Problem, When, useAction } from "./kit";
 import { useLoad } from "./useLoad";
 
 export function Settings({ user, version, onSignedOut }: { user: User; version: string; onSignedOut: () => void }) {
@@ -11,18 +12,54 @@ export function Settings({ user, version, onSignedOut }: { user: User; version: 
     void run(() => api.signOut(everywhere)).then((ok) => ok && onSignedOut());
   return (
     <Page title="Settings">
-      <Section title={user.name}>
-        <div className="flex flex-wrap gap-2">
-          <Button onClick={() => signOut(false)}>Sign out</Button>
-          <Button onClick={() => signOut(true)}>Sign out everywhere</Button>
-        </div>
+      <div className="grid gap-2">
+        <List>
+          <Row>
+            <Avatar name={user.name} />
+            <span className="min-w-40 flex-1 truncate">
+              <span className="font-medium">{user.name}</span>
+              <span className="block text-soft">{user.is_admin ? "Owner of this hub" : "Member"}</span>
+            </span>
+            <span className="flex flex-wrap gap-2">
+              <Button onClick={() => signOut(false)}>Sign out</Button>
+              <Button variant="plain" onClick={() => signOut(true)}>
+                Sign out everywhere
+              </Button>
+            </span>
+          </Row>
+        </List>
         <Problem>{error}</Problem>
-      </Section>
+      </div>
+      <Appearance />
       <Passkeys />
       {user.is_admin && <People me={user.id} />}
       <Activity />
       <p className="text-sm text-soft">tmux-browser {version}</p>
     </Page>
+  );
+}
+
+const themes: { value: Theme; name: string }[] = [
+  { value: "system", name: "System" },
+  { value: "light", name: "Light" },
+  { value: "dark", name: "Dark" },
+];
+
+function Appearance() {
+  const { theme, fontSize } = usePrefs();
+  return (
+    <Section title="Appearance" detail="Kept in this browser.">
+      <div className="flex flex-wrap gap-x-10 gap-y-4">
+        <Choice compact label="Theme" value={theme} options={themes} onChange={(value) => setPrefs({ theme: value })} />
+        <Choice
+          compact
+          label="Terminal text size"
+          value={fontSize}
+          options={FONT_SIZES.map((size) => ({ value: size, name: String(size) }))}
+          onChange={(value) => setPrefs({ fontSize: value })}
+        />
+      </div>
+    </Section>
   );
 }
 
@@ -34,6 +71,9 @@ function Passkeys() {
   return (
     <Section
       title="Passkeys"
+      detail={
+        data?.passkeys.length === 1 && "Add a second device so that losing this one does not lock you out."
+      }
       action={
         <Button
           disabled={action.busy}
@@ -44,11 +84,12 @@ function Passkeys() {
       }
     >
       <Problem>{error ?? action.error}</Problem>
-      <ul className="divide-y divide-line">
+      <List>
         {data?.passkeys.map((passkey) => (
           <Row key={passkey.id}>
+            <Badge icon="key" />
             <span className="min-w-0 flex-1">
-              {passkey.name}
+              <span className="font-medium">{passkey.name}</span>
               {passkey.id === data.current_passkey && <span className="text-soft"> (this sign-in)</span>}
               <span className="block text-soft">
                 {passkey.last_used_at ? (
@@ -69,10 +110,7 @@ function Passkeys() {
             )}
           </Row>
         ))}
-      </ul>
-      {data?.passkeys.length === 1 && (
-        <p className="text-sm text-soft">Add a second device so that losing this one does not lock you out.</p>
-      )}
+      </List>
       {link && (
         <Dialog
           title="Add a device"
@@ -123,14 +161,15 @@ function People({ me }: { me: string }) {
       }
     >
       <Problem>{error ?? action.error}</Problem>
-      <ul className="divide-y divide-line">
+      <List>
         {data?.map((account) => (
           <Row key={account.id}>
+            <Avatar name={account.name} />
             <span className="min-w-0 flex-1 truncate">
-              {account.name}
-              <span className="text-soft">
-                {account.is_admin ? " · owner of this hub" : ""} · {account.machines}{" "}
-                {account.machines === 1 ? "machine" : "machines"}
+              <span className="font-medium">{account.name}</span>
+              <span className="block text-soft">
+                {account.is_admin ? "Owner of this hub, " : ""}
+                {account.machines} {account.machines === 1 ? "machine" : "machines"}
               </span>
             </span>
             {account.id !== me && (
@@ -140,7 +179,7 @@ function People({ me }: { me: string }) {
             )}
           </Row>
         ))}
-      </ul>
+      </List>
       {link && (
         <Dialog title="Invite someone" onClose={() => setLink(null)}>
           <p className="text-sm">
@@ -189,9 +228,9 @@ function Activity() {
   const [all, setAll] = useState(false);
   const entries = all ? data : data?.slice(0, 10);
   return (
-    <Section title="Activity">
+    <Section title="Activity" detail="The last 90 days.">
       <Problem>{error}</Problem>
-      <ul className="divide-y divide-line">
+      <List>
         {entries?.map((entry, index) => (
           <Row key={index}>
             <span className="min-w-0 flex-1">
@@ -205,7 +244,7 @@ function Activity() {
             </span>
           </Row>
         ))}
-      </ul>
+      </List>
       {!all && (data?.length ?? 0) > 10 && (
         <div>
           <Button onClick={() => setAll(true)}>Show all</Button>

@@ -3,28 +3,35 @@ import { type Machine, type Member, api } from "../api";
 import type { Role } from "../protocol";
 import { go } from "../route";
 import { OperatorWarning, RoleSelect, ShareMachine } from "./Dialogs";
-import { Page, Row, Section } from "./Page";
-import { Button, Confirm, Dialog, Field, Icon, Problem, When, useAction } from "./kit";
+import { List, Page, Row, Section } from "./Page";
+import { Avatar, Button, Confirm, Dialog, Field, Icon, Problem, StatusDot, When, useAction } from "./kit";
 import { useLoad } from "./useLoad";
 
 export function MachinePage({ machine, me, onChanged }: { machine: Machine; me: string; onChanged: () => void }) {
   const owner = machine.role === "owner";
   const [leaving, setLeaving] = useState(false);
   const facts: [string, React.ReactNode][] = [
-    ["Status", machine.online ? "Online" : "Offline"],
     ["Runs as", `${machine.os_user} on ${machine.hostname}`],
     ["Owner", owner ? "You" : machine.owner],
-    ["Your role", machine.role],
-    ["Last seen", machine.last_seen_at ? <When key="seen" at={machine.last_seen_at} /> : "Never"],
-    ["Key", <code key="key" className="break-all">{machine.fingerprint}</code>],
+    ["Your role", { owner: "Owner", operator: "Operator", viewer: "Viewer" }[machine.role]],
+    ["Last connected", machine.last_seen_at ? <When key="seen" at={machine.last_seen_at} /> : "Never"],
+    ["Key", <code key="key" className="text-xs break-all">{machine.fingerprint}</code>],
   ];
   return (
-    <Page title={machine.name}>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
+    <Page
+      title={machine.name}
+      detail={
+        <span className="flex items-center gap-2">
+          <StatusDot online={machine.online} />
+          <span aria-hidden="true">{machine.online ? "Online" : "Offline"}</span>
+        </span>
+      }
+    >
+      <dl className="grid gap-px overflow-hidden rounded-xl border border-line bg-line text-sm sm:grid-cols-2">
         {facts.map(([name, value]) => (
-          <div key={name} className="contents">
+          <div key={name} className="grid gap-0.5 bg-raised px-4 py-3 last:odd:sm:col-span-2">
             <dt className="text-soft">{name}</dt>
-            <dd>{value}</dd>
+            <dd className="font-medium">{value}</dd>
           </div>
         ))}
       </dl>
@@ -82,10 +89,11 @@ function OwnerTools({ machine, onChanged }: { machine: Machine; onChanged: () =>
       >
         <Problem>{error}</Problem>
         {members?.length === 0 && <p className="text-sm text-soft">Only you can reach this machine.</p>}
-        <ul className="divide-y divide-line">
+        <List>
           {members?.map((member) => (
             <Row key={member.id}>
-              <span className="min-w-0 flex-1 truncate">{member.name}</span>
+              <Avatar name={member.name} />
+              <span className="min-w-0 flex-1 truncate font-medium">{member.name}</span>
               <Button onClick={() => setChanging(member)} aria-label={`Change role of ${member.name}`}>
                 {member.role === "viewer" ? "Viewer" : "Operator"}
               </Button>
@@ -94,7 +102,7 @@ function OwnerTools({ machine, onChanged }: { machine: Machine; onChanged: () =>
               </Button>
             </Row>
           ))}
-        </ul>
+        </List>
       </Section>
       <Section title="Machine">
         <div className="flex flex-wrap gap-2">

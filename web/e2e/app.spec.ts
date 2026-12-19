@@ -59,7 +59,7 @@ test("resumes in place when only the browser loses its connection", async ({ own
 test("shares a machine for watching, then takes access away", async ({ owner, browser }) => {
   await newSession(owner, "shared");
   await type(owner, "echo se''cret");
-  await owner.getByRole("navigation").getByRole("link").first().click();
+  await owner.getByRole("navigation").getByRole("link", { name: /^Online/ }).click();
   await owner.getByRole("button", { name: "Share", exact: true }).click();
   await owner.getByRole("button", { name: "Create an invitation link" }).click();
   const link = await owner.locator("dialog code").innerText();
@@ -71,7 +71,7 @@ test("shares a machine for watching, then takes access away", async ({ owner, br
   await expect(guest.getByRole("heading")).toContainText("Owner invites you to watch");
   await guest.getByLabel("Your name").fill("Guest");
   await guest.getByRole("button", { name: "Create a passkey" }).click();
-  await guest.getByRole("link", { name: "shared" }).click();
+  await guest.getByRole("navigation").getByRole("link", { name: "shared" }).click();
   await expect(rows(guest)).toContainText("secret");
   await expect(guest.getByText("You are watching")).toBeVisible();
   await expect(guest.getByRole("button", { name: /New session/ })).toHaveCount(0);
@@ -120,6 +120,39 @@ test("draws prompt icons without an installed font, and loads them only when nee
   await expect(rows(owner)).toContainText("\ue0b0\uf015\ue725\u{f0a1e}|end");
   await expect.poll(loaded).toEqual(["loaded", "loaded"]);
   await owner.screenshot({ path: "test-results/icons.png" });
+});
+
+test("switches sessions from the keyboard, also while typing", async ({ owner }) => {
+  await newSession(owner, "first");
+  await newSession(owner, "second");
+  await terminal(owner).locator("textarea").focus();
+  const chord = process.platform === "darwin" ? "Meta+KeyK" : "Control+Shift+KeyK";
+  await owner.keyboard.press(chord);
+  await owner.keyboard.type("fir");
+  await expect(owner.getByRole("option")).toHaveCount(1);
+  await owner.keyboard.press("Enter");
+  await expect(owner.getByRole("link", { name: "first" }).and(owner.locator("[aria-current=page]"))).toHaveCount(2);
+  // The keystrokes went to the palette, and typing reaches the terminal again.
+  await owner.keyboard.type("echo fo''cus");
+  await owner.keyboard.press("Enter");
+  await expect(rows(owner)).toContainText("focus");
+  await expect(rows(owner)).not.toContainText("$ fir");
+});
+
+test("remembers the theme, text size and sidebar", async ({ owner }) => {
+  await newSession(owner, "look");
+  const cell = () => rows(owner).locator("> div").first().evaluate((row) => row.getBoundingClientRect().height);
+  const before = await cell();
+  await owner.getByRole("button", { name: "Settings" }).click();
+  await owner.getByRole("radio", { name: "Dark" }).check({ force: true });
+  await owner.getByRole("radio", { name: "18" }).check({ force: true });
+  await owner.getByRole("button", { name: "Hide the sidebar" }).click();
+  await owner.reload();
+  await expect(owner.getByRole("navigation")).toBeHidden();
+  expect(await owner.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe("rgb(12, 16, 15)");
+  await owner.getByRole("link", { name: /^look/ }).click();
+  await expect(terminal(owner)).toHaveAttribute("data-state", "live");
+  expect(await cell()).toBeGreaterThan(before);
 });
 
 test("adds another machine and opens its session", async ({ owner, hub }) => {

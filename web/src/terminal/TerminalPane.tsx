@@ -3,6 +3,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { usePrefs } from "../prefs";
 import { MachineSocket } from "../socket";
 import { Button, Problem } from "../ui/kit";
 import { Attachment, type AttachmentState } from "./attachment";
@@ -19,6 +20,7 @@ interface Props {
 
 interface Handle {
   terminal: Terminal;
+  fit: () => void;
   attachment: Attachment;
   send: (text: string) => void;
 }
@@ -29,11 +31,27 @@ interface Status {
 }
 
 const theme = {
-  background: "#111315",
-  foreground: "#e4e7ea",
-  cursor: "#4ade80",
-  cursorAccent: "#111315",
-  selectionBackground: "#3f5a4a",
+  background: "#0a0d0d",
+  foreground: "#dfe7e3",
+  cursor: "#7fdca4",
+  cursorAccent: "#0a0d0d",
+  selectionBackground: "#2f5143",
+  black: "#1b2221",
+  red: "#f27a78",
+  green: "#7fdca4",
+  yellow: "#e8c37a",
+  blue: "#7eacf5",
+  magenta: "#c99cf0",
+  cyan: "#72cfd1",
+  white: "#cbd5d0",
+  brightBlack: "#6b7974",
+  brightRed: "#ff9e9a",
+  brightGreen: "#a6eec1",
+  brightYellow: "#f6dc9f",
+  brightBlue: "#a8c8ff",
+  brightMagenta: "#dfc0ff",
+  brightCyan: "#9de8e8",
+  brightWhite: "#f5f9f7",
 };
 
 const fontFamily =
@@ -48,6 +66,7 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
   const [notice, setNotice] = useState<string | null>(null);
   const [offer, setOffer] = useState<string | null>(null);
   const [controlOn, setControlOn] = useState(false);
+  const { fontSize } = usePrefs();
 
   const holdControl = (on: boolean) => {
     control.current = on;
@@ -65,8 +84,8 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
       allowProposedApi: true,
       cursorBlink: true,
       fontFamily,
-      fontSize: 14,
       macOptionClickForcesSelection: true,
+      overviewRuler: { width: 8 },
       scrollback: 5000,
       theme,
       linkHandler: { activate: (_, uri) => openLink(uri) },
@@ -77,7 +96,6 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
     terminal.loadAddon(new Unicode11Addon());
     terminal.unicode.activeVersion = "11";
     terminal.open(element);
-    fit.fit();
 
     const encoder = new TextEncoder();
     const send = (text: string) => attachment.input(encoder.encode(text));
@@ -131,9 +149,10 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
       return true;
     });
 
-    const observer = new ResizeObserver(() => {
+    const refit = () => {
       if (!attachment.viewer && element.clientWidth > 0 && element.clientHeight > 0) fit.fit();
-    });
+    };
+    const observer = new ResizeObserver(refit);
     observer.observe(element);
     // xterm.js remembers how wide each character was in the substitute font. Only a changed option clears that.
     const remeasure = () => {
@@ -141,7 +160,7 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
       terminal.options.fontFamily = fontFamily;
     };
     document.fonts.addEventListener("loadingdone", remeasure);
-    handle.current = { terminal, attachment, send };
+    handle.current = { terminal, attachment, send, fit: refit };
     return () => {
       handle.current = null;
       observer.disconnect();
@@ -151,6 +170,13 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
       terminal.dispose();
     };
   }, [machine, session, refused]);
+
+  // Runs right after the terminal is created, before it connects and reports its size.
+  useEffect(() => {
+    if (!handle.current) return;
+    handle.current.terminal.options.fontSize = fontSize;
+    handle.current.fit();
+  }, [fontSize, machine, session, refused]);
 
   useEffect(() => {
     // On a phone, focusing would open the keyboard before anybody asked to type.
@@ -174,7 +200,7 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
 
   return (
     <div
-      className={`absolute inset-0 flex flex-col bg-[#111315] ${active ? "" : "invisible"}`}
+      className={`absolute inset-0 flex flex-col bg-stage ${active ? "" : "invisible"}`}
       aria-hidden={!active}
       data-state={state.kind}
       data-testid="terminal"
@@ -219,12 +245,12 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
           The session wants to copy {offer.length.toLocaleString()} characters to your clipboard.
         </Banner>
       )}
-      <div className={`min-h-0 flex-1 p-1.5 ${viewer ? "overflow-auto" : "overflow-hidden"}`}>
+      <div className={`min-h-0 flex-1 p-1.5 md:py-3 md:pr-1 md:pl-3 ${viewer ? "overflow-auto" : "overflow-hidden"}`}>
         <div ref={container} className="h-full" />
       </div>
       {!viewer && (
         <div
-          className="hidden gap-1 overflow-x-auto border-t border-line bg-panel p-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] pointer-coarse:flex"
+          className="hidden gap-1.5 overflow-x-auto border-t border-line bg-page p-1.5 pb-[max(0.25rem,env(safe-area-inset-bottom))] pointer-coarse:flex"
           role="toolbar"
           aria-label="Terminal keys"
         >
@@ -291,7 +317,7 @@ function Key({ children, onPress, pressed, label }: KeyProps) {
       // Keeps the terminal focused, and with it the on-screen keyboard.
       onPointerDown={(event) => event.preventDefault()}
       onClick={onPress}
-      className={`h-11 min-w-11 shrink-0 rounded-md border px-2 font-mono text-sm ${pressed ? "border-accent bg-accent text-accent-ink" : "border-line bg-page"}`}
+      className={`h-11 min-w-11 shrink-0 rounded-lg px-3 text-sm font-medium transition-colors ${pressed ? "bg-accent text-accent-ink" : "bg-raised active:bg-hover"}`}
     >
       {children}
     </button>

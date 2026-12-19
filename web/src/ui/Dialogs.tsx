@@ -2,7 +2,7 @@ import { type FormEvent, useState } from "react";
 import { type Machine, type NewCode, api } from "../api";
 import type { Directory, MachineView } from "../directory";
 import type { Role, SessionInfo } from "../protocol";
-import { Button, CopyText, Dialog, Field, Icon, Problem, Select, useAction } from "./kit";
+import { Button, Choice, CopyText, Dialog, Field, Icon, Problem, useAction } from "./kit";
 
 export const inviteLink = (code: string) => `${location.origin}/#/join/${code}`;
 
@@ -36,13 +36,18 @@ export function NewSession({ machine, view, directory, onClose, onCreated }: New
           maxLength={64}
           required
         />
-        <Select label="Preset" value={preset} onChange={(event) => setPreset(event.target.value)}>
-          {view.presets.map((option) => (
-            <option key={option.name} value={option.name}>
-              {option.name} ({option.backend})
-            </option>
-          ))}
-        </Select>
+        {view.presets.length > 1 && (
+          <Choice
+            label="Start with"
+            value={preset}
+            onChange={setPreset}
+            options={view.presets.map((option) => ({
+              value: option.name,
+              name: option.name,
+              detail: option.backend === "tmux" ? undefined : option.backend,
+            }))}
+          />
+        )}
         <Problem>{error}</Problem>
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>Cancel</Button>
@@ -99,16 +104,21 @@ export function AddMachine({ machines, onClose }: { machines: Machine[]; onClose
 
 export function RoleSelect({ value, onChange, label }: { value: Role; onChange: (role: Role) => void; label: string }) {
   return (
-    <Select label={label} value={value} onChange={(event) => onChange(event.target.value as Role)}>
-      <option value="viewer">Viewer — can watch sessions</option>
-      <option value="operator">Operator — can type, create and close sessions</option>
-    </Select>
+    <Choice
+      label={label}
+      value={value}
+      onChange={onChange}
+      options={[
+        { value: "viewer", name: "Viewer", detail: "Watches sessions" },
+        { value: "operator", name: "Operator", detail: "Types, creates and ends sessions" },
+      ]}
+    />
   );
 }
 
 export function OperatorWarning({ machine }: { machine: Machine }) {
   return (
-    <p className="rounded-md border border-warn px-3 py-2 text-sm">
+    <p className="rounded-lg border border-warn/50 bg-warn/8 px-3 py-2 text-sm">
       Operators can run any command as <strong>{machine.os_user}</strong> on {machine.hostname}. Programs they start
       can keep running after you remove them.
     </p>

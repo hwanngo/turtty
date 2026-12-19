@@ -126,6 +126,8 @@ export async function newSession(page: Page, name: string) {
   await page.getByRole("button", { name: /^New session on/ }).click({ timeout: 8_000 });
   await page.getByLabel("Name").fill(name);
   await page.getByRole("button", { name: "Create" }).click();
+  // Until the new tab is in front, the previous terminal would answer the next check.
+  await expect(page.locator("main li").getByRole("link", { name, exact: true })).toHaveAttribute("aria-current", "page");
   await expect(terminal(page)).toHaveAttribute("data-state", "live");
 }
 

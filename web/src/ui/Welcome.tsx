@@ -1,20 +1,47 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { type CodeDetails, type HubState, api, messageOf, register, signIn } from "../api";
 import { go } from "../route";
-import { Button, Field, Problem, useAction } from "./kit";
+import { Button, Field, Icon, Problem, useAction } from "./kit";
 
 function Card({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <main className="grid min-h-dvh place-items-center p-4">
-      <div className="grid w-full max-w-sm gap-5">
+    <div className="grid min-h-dvh bg-page md:grid-cols-[minmax(24rem,2fr)_3fr] md:p-3">
+      <main className="grid content-between gap-8 p-6 md:p-8">
         <div className="flex items-center gap-2.5">
-          <img src="/icon.svg" alt="" className="size-8" />
+          <img src="/icon.svg" alt="" className="size-7" />
           <span className="font-semibold">tmux-browser</span>
         </div>
-        <h1 className="text-xl font-semibold text-balance">{title}</h1>
-        {children}
-      </div>
-    </main>
+        <div className="mx-auto grid w-full max-w-sm gap-5">
+          <h1 className="text-3xl leading-tight font-semibold tracking-tight text-balance">{title}</h1>
+          {children}
+        </div>
+        <p className="text-sm text-soft">{location.host}</p>
+      </main>
+      <Stage />
+    </div>
+  );
+}
+
+/** What the product is, set like the thing it shows: a terminal with tmux's status line. */
+function Stage() {
+  return (
+    <div
+      aria-hidden="true"
+      className="hidden flex-col overflow-hidden rounded-xl border border-line bg-stage font-mono text-[#dfe7e3] md:flex"
+    >
+      <p className="flex flex-1 items-center p-10 text-3xl leading-snug lg:p-16 lg:text-5xl lg:leading-snug">
+        <span>
+          Your tmux sessions,
+          <br />
+          from any browser
+          <span className="cursor ml-3 inline-block h-[1.05em] w-[0.6em] translate-y-[0.18em] bg-[#7fdca4]" />
+        </span>
+      </p>
+      <p className="flex justify-between gap-4 bg-[#7fdca4] px-3 py-1 text-sm text-[#06251a]">
+        <span>[hub] 0:sign-in*</span>
+        <span className="truncate">{location.hostname}</span>
+      </p>
+    </div>
   );
 }
 
@@ -26,7 +53,7 @@ export function SignIn({ setup, onDone }: { setup: boolean; onDone: () => void }
         <p className="text-sm text-soft">
           Open the setup link printed when the hub started. To get a new one, run this on the hub's machine:
         </p>
-        <code className="rounded-md border border-line bg-panel px-3 py-2 text-sm">tmux-browser setup-code</code>
+        <code className="rounded-lg border border-line bg-panel px-3 py-2 text-sm">tmux-browser setup-code</code>
         <p className="text-sm text-soft">On Cloudflare, use the setup code you chose when deploying.</p>
         <EnterCode />
       </Card>
@@ -35,7 +62,7 @@ export function SignIn({ setup, onDone }: { setup: boolean; onDone: () => void }
   return (
     <Card title="Sign in to reach your terminals">
       <Button variant="primary" disabled={busy} onClick={() => void run(signIn).then((ok) => ok && onDone())}>
-        Sign in with a passkey
+        <Icon name="key" className="size-4.5" /> Sign in with a passkey
       </Button>
       <Problem>{error}</Problem>
       <details className="text-sm text-soft">
@@ -113,7 +140,7 @@ export function Join({ code, state, onDone }: { code: string; state: HubState; o
     return (
       <Card title="This code connects a machine">
         <p className="text-sm text-soft">Run this on the machine you want to add:</p>
-        <code className="rounded-md border border-line bg-panel px-3 py-2 text-sm break-all">
+        <code className="rounded-lg border border-line bg-panel px-3 py-2 text-sm break-all">
           tmux-browser pair {location.origin} {code}
         </code>
       </Card>
@@ -161,7 +188,7 @@ export function Join({ code, state, onDone }: { code: string; state: HubState; o
           />
         )}
         <Button type="submit" variant="primary" disabled={busy}>
-          Create a passkey
+          <Icon name="key" className="size-4.5" /> Create a passkey
         </Button>
         <Problem>{error}</Problem>
       </form>

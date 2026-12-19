@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, type HubState, type Machine, type User, api, messageOf, whenSignedOut } from "./api";
 import { useDirectory } from "./directory";
+import { setPrefs, usePrefs } from "./prefs";
+import type { SessionInfo } from "./protocol";
 import { go, machineLink, parseRoute, useHash } from "./route";
 import { TerminalPane } from "./terminal/TerminalPane";
-import { AddMachine } from "./ui/Dialogs";
+import { AddMachine, NewSession } from "./ui/Dialogs";
 import { MachinePage } from "./ui/MachinePage";
+import { Overview } from "./ui/Overview";
 import { Page } from "./ui/Page";
+import { Palette, usePaletteKey } from "./ui/Palette";
 import { Settings } from "./ui/Settings";
 import { Sidebar } from "./ui/Sidebar";
 import { Join, SignIn } from "./ui/Welcome";
-import { Button, IconButton, Problem } from "./ui/kit";
+import type { Command } from "./ui/commands";
+import { Button, Confirm, IconButton, Problem } from "./ui/kit";
 
 /** Only for newly shared machines; whether one is online arrives over its connection. */
 const MACHINES_EVERY = 60_000;
@@ -62,6 +67,10 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
   const [machines, setMachines] = useState<Machine[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [creating, setCreating] = useState<Machine | null>(null);
+  const [ending, setEnding] = useState<{ machine: Machine; session: SessionInfo } | null>(null);
+  const [searching, setSearching] = useState(false);
+  const { sidebar } = usePrefs();
   const [ringing, setRinging] = useState<ReadonlySet<string>>(new Set());
 
   const reload = useCallback(async () => {
@@ -115,6 +124,7 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
     document.title = title ? `${title} · tmux-browser` : "tmux-browser";
   }, [title]);
   useKeyboardInset();
+  usePaletteKey(useCallback(() => setSearching(true), []));
 
   if (!machines) {
     return problem ? (
@@ -127,54 +137,99 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
 
   const machine = route.page === "machine" ? machines.find((known) => known.id === route.machine) : undefined;
   const home = route.page === "home";
+  const creatingView = creating && views.get(creating.id);
+  const commands: Command[] = searching
+    ? [
+        ...machines.flatMap((known) => {
+          const view = views.get(known.id);
+          if (!view?.online) return [];
+          return (view.sessions ?? []).map((session): Command => ({
+            id: machineLink(known.id, session.id),
+            name: session.name,
+            detail: known.name,
+            icon: "terminal",
+            run: () => go(machineLink(known.id, session.id)),
+          }));
+        }),
+        ...machines
+          .filter((known) => views.get(known.id)?.online && views.get(known.id)?.role === "operator")
+          .map((known): Command => ({
+            id: `new ${known.id}`,
+            name: "New session",
+            detail: known.name,
+            icon: "plus",
+            run: () => setCreating(known),
+          })),
+        ...machines.map((known): Command => ({
+          id: known.id,
+          name: known.name,
+          detail: "Machine",
+          icon: "machine",
+          run: () => go(machineLink(known.id)),
+        })),
+        { id: "add", name: "Add a machine", icon: "plus", run: () => setAdding(true) },
+        { id: "settings", name: "Settings", icon: "settings", run: () => go("#/settings") },
+      ]
+    : [];
   return (
-    <div className="flex h-(--visible-height,100dvh)">
-      <aside
-        className={`${home ? "w-full" : "hidden"} border-line bg-panel md:block md:w-64 md:shrink-0 md:border-r lg:w-72`}
-      >
+    <div className="flex h-(--visible-height,100dvh) bg-page">
+      <aside className={`${home ? "w-full" : "hidden"} ${sidebar ? "md:block" : "md:hidden"} md:w-64 md:shrink-0 lg:w-68`}>
         <Sidebar
           machines={machines}
           views={views}
-          directory={directory}
           current={here}
           problem={problem}
           onAdd={() => setAdding(true)}
+          onSearch={() => setSearching(true)}
+          onCreate={setCreating}
+          onEnd={(on, session) => setEnding({ machine: on, session })}
         />
       </aside>
-      <main className={`${home ? "hidden md:flex" : "flex"} min-w-0 flex-1 flex-col`}>
-        {tabs.length > 0 && (
-          <div className={`${active ? "flex" : "hidden md:flex"} items-center border-b border-line bg-panel`}>
-            <IconButton label="All sessions" icon="back" className="md:hidden" onClick={() => go("#/")} />
-            <ul className="flex min-w-0 flex-1 overflow-x-auto">
-              {tabs.map((tab) => {
-                const key = keyOf(tab);
-                const name = nameOf(tab);
-                const where = machines.find((known) => known.id === tab.machine)?.name;
-                return (
-                  <li
-                    key={key}
-                    className={`flex shrink-0 items-center border-b-2 ${key === active ? "border-accent" : "border-transparent text-soft"}`}
+      <main
+        className={`${home ? "hidden md:flex" : "flex"} min-w-0 flex-1 flex-col md:pr-2 md:pb-2 ${sidebar ? "" : "md:pl-2"}`}
+      >
+        <div className={`${active ? "flex" : "hidden md:flex"} h-12 shrink-0 items-center gap-1 px-1 md:px-0`}>
+          <IconButton label="All sessions" icon="back" className="md:hidden" onClick={() => go("#/")} />
+          <IconButton
+            label={sidebar ? "Hide the sidebar" : "Show the sidebar"}
+            icon="sidebar"
+            className="hidden! md:inline-flex!"
+            onClick={() => setPrefs({ sidebar: !sidebar })}
+          />
+          <ul className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
+            {tabs.map((tab) => {
+              const key = keyOf(tab);
+              const name = nameOf(tab);
+              const where = machines.find((known) => known.id === tab.machine)?.name;
+              return (
+                <li
+                  key={key}
+                  className={`group flex shrink-0 items-center rounded-lg transition-colors ${key === active ? "bg-raised shadow-sm" : "text-soft hover:bg-hover hover:text-ink"}`}
+                >
+                  <a
+                    href={key}
+                    aria-current={key === active ? "page" : undefined}
+                    className="flex h-10 max-w-60 items-center gap-2 rounded-lg pl-3 text-sm md:h-8.5"
+                    title={`${name} on ${where}`}
                   >
-                    <a
-                      href={key}
-                      aria-current={key === active ? "page" : undefined}
-                      className="flex h-11 max-w-56 items-center gap-2 pl-3 text-sm md:h-10"
-                      title={`${name} on ${where}`}
-                    >
-                      <span className="truncate">{name}</span>
-                      {machines.length > 1 && <span className="truncate text-soft">{where}</span>}
-                      {ringing.has(key) && key !== active && (
-                        <span className="size-2 rounded-full bg-warn" role="img" aria-label="Bell" />
-                      )}
-                    </a>
-                    <IconButton label={`Close tab ${name}`} icon="close" onClick={() => close(tab)} />
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        )}
-        <div className="relative min-h-0 flex-1">
+                    <span className="truncate font-medium">{name}</span>
+                    {machines.length > 1 && <span className="truncate text-soft">{where}</span>}
+                    {ringing.has(key) && key !== active && (
+                      <span className="size-2 shrink-0 rounded-full bg-warn" role="img" aria-label="Bell" />
+                    )}
+                  </a>
+                  <IconButton
+                    label={`Close tab ${name}`}
+                    icon="close"
+                    className="md:min-h-8.5! md:w-8!"
+                    onClick={() => close(tab)}
+                  />
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+        <div className="relative min-h-0 flex-1 overflow-hidden md:rounded-xl md:border md:border-line">
           {tabs.map((tab) => {
             const key = keyOf(tab);
             return (
@@ -190,7 +245,7 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
             );
           })}
           {!active && (
-            <div className="relative h-full bg-page">
+            <div className="relative h-full bg-panel">
               {route.page === "settings" && <Settings user={user} version={version} onSignedOut={onSignedOut} />}
               {route.page === "machine" &&
                 (machine ? (
@@ -200,11 +255,13 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
                     <p className="text-sm text-soft">It was removed, or is no longer shared with you.</p>
                   </Page>
                 ))}
-              {home && <Empty hasMachines={machines.length > 0} />}
+              {home && (
+                <Overview machines={machines} views={views} onAdd={() => setAdding(true)} onCreate={setCreating} />
+              )}
             </div>
           )}
           {active && !machine && (
-            <div className="absolute inset-0 bg-page">
+            <div className="absolute inset-0 bg-panel">
               <Page title="Machine not found">
                 <p className="text-sm text-soft">It was removed, or is no longer shared with you.</p>
               </Page>
@@ -212,20 +269,30 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
           )}
         </div>
       </main>
+      {searching && <Palette commands={commands} onClose={() => setSearching(false)} />}
       {adding && <AddMachine machines={machines} onClose={() => setAdding(false)} />}
-    </div>
-  );
-}
-
-function Empty({ hasMachines }: { hasMachines: boolean }) {
-  return (
-    <div className="grid h-full place-content-center gap-2 p-8 text-center">
-      <h1 className="font-semibold">{hasMachines ? "Choose a session" : "No machines yet"}</h1>
-      <p className="max-w-sm text-sm text-balance text-soft">
-        {hasMachines
-          ? "Open one from the list, or create a new one with the plus button next to a machine."
-          : "Add a machine from the list to see its terminal sessions here."}
-      </p>
+      {creating && creatingView && directory && (
+        <NewSession
+          machine={creating}
+          view={creatingView}
+          directory={directory}
+          onClose={() => setCreating(null)}
+          onCreated={(session) => {
+            setCreating(null);
+            go(machineLink(creating.id, session.id));
+          }}
+        />
+      )}
+      {ending && directory && (
+        <Confirm
+          title={`End ${ending.session.name}?`}
+          action="End session"
+          run={() => directory.close(ending.machine.id, ending.session.id)}
+          onClose={() => setEnding(null)}
+        >
+          This stops every program running in it on {ending.machine.name}, for everyone.
+        </Confirm>
+      )}
     </div>
   );
 }

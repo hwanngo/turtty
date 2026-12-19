@@ -2,13 +2,14 @@ import {
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
   type ReactNode,
-  type SelectHTMLAttributes,
   useEffect,
   useId,
   useRef,
   useState,
 } from "react";
 import { messageOf } from "../api";
+
+export type IconName = keyof typeof icons;
 
 const icons = {
   plus: "M12 5v14M5 12h14",
@@ -21,6 +22,11 @@ const icons = {
   terminal: "m5 7 5 5-5 5M12 17h7",
   share: "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM3 19c0-3 2.7-5 6-5s6 2 6 5M18 8v6M15 11h6",
   trash: "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13",
+  search: "M5 11a6 6 0 1 0 12 0 6 6 0 1 0-12 0M15.5 15.5 20 20",
+  sidebar: "M4 5h16v14H4zM9.5 5v14",
+  key: "M3.5 16a4.5 4.5 0 1 0 9 0 4.5 4.5 0 1 0-9 0M11.2 12.8 20 4M15 9l3 3M18 6l2.5 2.5",
+  history: "M4 12a8 8 0 1 0 2.5-5.8L4 8.5M4 4v4.5h4.5M12 8v4.5l3 1.5",
+  link: "M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1",
 } as const;
 
 export function Icon({ name, className = "size-5" }: { name: keyof typeof icons; className?: string }) {
@@ -41,9 +47,9 @@ export function Icon({ name, className = "size-5" }: { name: keyof typeof icons;
 }
 
 const variants = {
-  primary: "bg-accent text-accent-ink hover:opacity-90 font-medium",
-  secondary: "border border-line bg-panel hover:bg-hover",
-  danger: "border border-danger text-danger hover:bg-hover",
+  primary: "bg-accent text-accent-ink hover:bg-accent/90 font-semibold",
+  secondary: "border border-line bg-raised font-medium hover:border-field",
+  danger: "font-medium text-danger hover:bg-danger/10",
   plain: "text-soft hover:bg-hover hover:text-ink",
 };
 
@@ -55,7 +61,7 @@ export function Button({ variant = "secondary", className = "", type = "button",
   return (
     <button
       type={type}
-      className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-md px-4 text-sm transition-colors disabled:opacity-50 md:min-h-9 md:px-3 ${variants[variant]} ${className}`}
+      className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 text-sm transition-colors disabled:opacity-50 md:min-h-9 md:px-3 ${variants[variant]} ${className}`}
       {...rest}
     />
   );
@@ -71,7 +77,7 @@ export function IconButton({ label, icon, className = "", ...rest }: ButtonProps
 }
 
 const fieldStyle =
-  "min-h-11 w-full rounded-md border border-field bg-panel px-3 text-base text-ink md:min-h-9 md:text-sm";
+  "min-h-11 w-full rounded-lg border border-field bg-raised px-3 text-base text-ink md:min-h-9 md:text-sm";
 
 export function Field({ label, hint, ...rest }: InputHTMLAttributes<HTMLInputElement> & { label: string; hint?: string }) {
   const id = useId();
@@ -90,17 +96,46 @@ export function Field({ label, hint, ...rest }: InputHTMLAttributes<HTMLInputEle
   );
 }
 
-export function Select({ label, children, ...rest }: SelectHTMLAttributes<HTMLSelectElement> & { label: string }) {
-  const id = useId();
+interface ChoiceProps<T> {
+  label: string;
+  value: T;
+  options: { value: T; name: string; detail?: string }[];
+  onChange: (value: T) => void;
+  /** Side by side, for a few short names. */
+  compact?: boolean;
+}
+
+/** One of a few options, all visible at once. */
+export function Choice<T extends string | number>({ label, value, options, onChange, compact }: ChoiceProps<T>) {
+  const group = useId();
   return (
-    <div className="grid gap-1.5">
-      <label htmlFor={id} className="text-sm font-medium">
-        {label}
-      </label>
-      <select id={id} className={fieldStyle} {...rest}>
-        {children}
-      </select>
-    </div>
+    <fieldset>
+      <legend className="mb-1.5 text-sm font-medium">{label}</legend>
+      <div className={compact ? "inline-flex max-w-full gap-1 overflow-x-auto rounded-lg bg-page p-1" : "grid gap-2"}>
+        {options.map((option) => (
+          <label
+            key={option.value}
+            className={`cursor-pointer text-sm outline-offset-2 outline-accent transition-colors has-focus-visible:outline-2 ${
+              compact
+                ? "grid min-h-10 min-w-11 place-items-center rounded-md px-3 text-soft hover:text-ink has-checked:bg-raised has-checked:font-medium has-checked:text-ink has-checked:shadow-sm md:min-h-8"
+                : "flex min-h-11 items-center gap-3 rounded-lg border border-line bg-raised px-3 py-2 hover:border-field has-checked:border-accent has-checked:bg-accent/8"
+            }`}
+          >
+            <input
+              type="radio"
+              name={group}
+              className={compact ? "sr-only" : "size-4 shrink-0 accent-accent outline-none"}
+              checked={option.value === value}
+              onChange={() => onChange(option.value)}
+            />
+            <span>
+              <span className={compact ? "" : "font-medium"}>{option.name}</span>
+              {option.detail && <span className="block text-soft">{option.detail}</span>}
+            </span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
   );
 }
 
@@ -149,10 +184,10 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
         event.preventDefault();
         onClose();
       }}
-      className="max-h-[90dvh] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-lg border border-line bg-panel text-ink"
+      className="max-h-[90dvh] w-full max-w-none overflow-y-auto rounded-t-2xl border border-line bg-panel pb-[env(safe-area-inset-bottom)] text-ink shadow-2xl md:max-w-md md:rounded-2xl"
     >
-      <div className="flex items-center justify-between gap-2 py-2 pr-2 pl-5">
-        <h2 id={id} className="truncate font-semibold">
+      <div className="flex items-center justify-between gap-2 pt-3 pr-3 pb-2 pl-5">
+        <h2 id={id} className="truncate text-lg font-semibold">
           {title}
         </h2>
         <IconButton label="Close" icon="close" onClick={onClose} />
@@ -179,7 +214,7 @@ export function Confirm({ title, action, run, onClose, children }: ConfirmProps)
       <div className="flex justify-end gap-2">
         <Button onClick={onClose}>Cancel</Button>
         <Button
-          variant="danger"
+          className="bg-danger! text-panel! hover:opacity-90"
           disabled={busy}
           onClick={async () => {
             if (await start(run)) onClose();
@@ -200,7 +235,7 @@ export function CopyText({ label, text }: { label: string; text: string }) {
     setTimeout(() => setCopied(false), 2000);
   };
   return (
-    <div className="flex items-center gap-1 rounded-md border border-line bg-page py-1 pr-1 pl-3">
+    <div className="flex items-center gap-1 rounded-lg border border-line bg-page py-1 pr-1 pl-3">
       <code className="min-w-0 flex-1 overflow-x-auto py-1 text-sm whitespace-nowrap select-all">{text}</code>
       <IconButton
         label={copied ? "Copied" : label}
@@ -230,9 +265,29 @@ export function When({ at }: { at: number }) {
 export function StatusDot({ online }: { online: boolean }) {
   return (
     <span
-      className={`size-2 shrink-0 rounded-full ${online ? "bg-accent" : "border border-field"}`}
+      className={`size-2 shrink-0 rounded-full ${online ? "bg-accent ring-3 ring-accent/20" : "border border-field"}`}
       role="img"
       aria-label={online ? "Online" : "Offline"}
     />
+  );
+}
+
+export function Avatar({ name }: { name: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className="grid size-9 shrink-0 place-items-center rounded-full bg-accent/12 text-sm font-semibold text-accent uppercase"
+    >
+      {[...name.trim()][0]}
+    </span>
+  );
+}
+
+/** A quiet square behind the icon that starts a row or card. */
+export function Badge({ icon }: { icon: IconName }) {
+  return (
+    <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-page text-soft">
+      <Icon name={icon} className="size-4.5" />
+    </span>
   );
 }
