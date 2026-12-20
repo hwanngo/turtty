@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { type Machine, type Member, api } from "../api";
+import { useT } from "../i18n";
 import type { Role } from "../protocol";
 import { go } from "../route";
 import { OperatorWarning, RoleSelect, ShareMachine } from "./Dialogs";
@@ -8,14 +9,15 @@ import { Avatar, Button, Confirm, Dialog, Field, Icon, Problem, StatusDot, When,
 import { useLoad } from "./useLoad";
 
 export function MachinePage({ machine, me, onChanged }: { machine: Machine; me: string; onChanged: () => void }) {
+  const t = useT();
   const owner = machine.role === "owner";
   const [leaving, setLeaving] = useState(false);
   const facts: [string, React.ReactNode][] = [
-    ["Runs as", `${machine.os_user} on ${machine.hostname}`],
-    ["Owner", owner ? "You" : machine.owner],
-    ["Your role", { owner: "Owner", operator: "Operator", viewer: "Viewer" }[machine.role]],
-    ["Last connected", machine.last_seen_at ? <When key="seen" at={machine.last_seen_at} /> : "Never"],
-    ["Key", <code key="key" className="text-xs break-all">{machine.fingerprint}</code>],
+    [t.runsAs, t.userOnHost(machine.os_user, machine.hostname)],
+    [t.owner, owner ? t.you : machine.owner],
+    [t.yourRole, t.roles[machine.role]],
+    [t.lastConnected, machine.last_seen_at ? <When key="seen" at={machine.last_seen_at} /> : t.never],
+    [t.key, <code key="key" className="text-xs break-all">{machine.fingerprint}</code>],
   ];
   return (
     <Page
@@ -23,7 +25,7 @@ export function MachinePage({ machine, me, onChanged }: { machine: Machine; me: 
       detail={
         <span className="flex items-center gap-2">
           <StatusDot online={machine.online} />
-          <span aria-hidden="true">{machine.online ? "Online" : "Offline"}</span>
+          <span aria-hidden="true">{machine.online ? t.online : t.offline}</span>
         </span>
       }
     >
@@ -38,19 +40,19 @@ export function MachinePage({ machine, me, onChanged }: { machine: Machine; me: 
       {owner ? (
         <OwnerTools machine={machine} onChanged={onChanged} />
       ) : (
-        <Section title="Access">
-          <p className="text-sm text-soft">{machine.owner} shared this machine with you.</p>
+        <Section title={t.access}>
+          <p className="text-sm text-soft">{t.sharedWithYou(machine.owner)}</p>
           <div>
             <Button variant="danger" onClick={() => setLeaving(true)}>
-              Leave this machine
+              {t.leaveMachine}
             </Button>
           </div>
         </Section>
       )}
       {leaving && (
         <Confirm
-          title={`Leave ${machine.name}?`}
-          action="Leave"
+          title={t.leaveTitle(machine.name)}
+          action={t.leave}
           run={async () => {
             await api.removeMember(machine.id, me);
             go("#/", true);
@@ -58,7 +60,7 @@ export function MachinePage({ machine, me, onChanged }: { machine: Machine; me: 
           }}
           onClose={() => setLeaving(false)}
         >
-          You need a new invitation to come back.
+          {t.leaveDetail}
         </Confirm>
       )}
     </Page>
@@ -66,6 +68,7 @@ export function MachinePage({ machine, me, onChanged }: { machine: Machine; me: 
 }
 
 function OwnerTools({ machine, onChanged }: { machine: Machine; onChanged: () => void }) {
+  const t = useT();
   const load = useCallback(() => api.members(machine.id), [machine.id]);
   const { data: members, error, reload } = useLoad(load);
   const [dialog, setDialog] = useState<"share" | "rename" | "remove" | null>(null);
@@ -80,35 +83,35 @@ function OwnerTools({ machine, onChanged }: { machine: Machine; onChanged: () =>
   return (
     <>
       <Section
-        title="Shared with"
+        title={t.sharedWith}
         action={
           <Button onClick={() => setDialog("share")}>
-            <Icon name="share" className="size-4" /> Share
+            <Icon name="share" className="size-4" /> {t.share}
           </Button>
         }
       >
         <Problem>{error}</Problem>
-        {members?.length === 0 && <p className="text-sm text-soft">Only you can reach this machine.</p>}
+        {members?.length === 0 && <p className="text-sm text-soft">{t.onlyYou}</p>}
         <List>
           {members?.map((member) => (
             <Row key={member.id}>
               <Avatar name={member.name} />
               <span className="min-w-0 flex-1 truncate font-medium">{member.name}</span>
-              <Button onClick={() => setChanging(member)} aria-label={`Change role of ${member.name}`}>
-                {member.role === "viewer" ? "Viewer" : "Operator"}
+              <Button onClick={() => setChanging(member)} aria-label={t.changeRoleOf(member.name)}>
+                {t.roles[member.role]}
               </Button>
-              <Button variant="danger" onClick={() => setRemoving(member)} aria-label={`Remove ${member.name}`}>
-                Remove
+              <Button variant="danger" onClick={() => setRemoving(member)} aria-label={t.removeOne(member.name)}>
+                {t.remove}
               </Button>
             </Row>
           ))}
         </List>
       </Section>
-      <Section title="Machine">
+      <Section title={t.machine}>
         <div className="flex flex-wrap gap-2">
-          <Button onClick={() => setDialog("rename")}>Rename</Button>
+          <Button onClick={() => setDialog("rename")}>{t.rename}</Button>
           <Button variant="danger" onClick={() => setDialog("remove")}>
-            Remove machine
+            {t.removeMachine}
           </Button>
         </div>
       </Section>
@@ -117,19 +120,18 @@ function OwnerTools({ machine, onChanged }: { machine: Machine; onChanged: () =>
       {changing && <ChangeRole machine={machine} member={changing} onClose={close} />}
       {removing && (
         <Confirm
-          title={`Remove ${removing.name}?`}
-          action="Remove"
+          title={t.removeTitle(removing.name)}
+          action={t.remove}
           run={() => api.removeMember(machine.id, removing.id)}
           onClose={close}
         >
-          They are disconnected at once. Programs they started keep running, so check the sessions if you no longer
-          trust them.
+          {t.removeMemberDetail}
         </Confirm>
       )}
       {dialog === "remove" && (
         <Confirm
-          title={`Remove ${machine.name}?`}
-          action="Remove machine"
+          title={t.removeTitle(machine.name)}
+          action={t.removeMachine}
           run={async () => {
             await api.removeMachine(machine.id);
             go("#/", true);
@@ -137,9 +139,9 @@ function OwnerTools({ machine, onChanged }: { machine: Machine; onChanged: () =>
           }}
           onClose={close}
         >
-          <p>Everyone is disconnected. Sessions on the machine keep running.</p>
+          <p>{t.removeMachineDetail}</p>
           <p className="mt-2">
-            Run <code>turtty unpair {location.origin}</code> there to delete its key too.
+            {t.removeMachineKey(<code>turtty unpair {location.origin}</code>)}
           </p>
         </Confirm>
       )}
@@ -148,10 +150,11 @@ function OwnerTools({ machine, onChanged }: { machine: Machine; onChanged: () =>
 }
 
 function Rename({ machine, onClose, onChanged }: { machine: Machine; onClose: () => void; onChanged: () => void }) {
+  const t = useT();
   const [name, setName] = useState(machine.name);
   const { busy, error, run } = useAction();
   return (
-    <Dialog title="Rename machine" onClose={onClose}>
+    <Dialog title={t.renameMachine} onClose={onClose}>
       <form
         className="grid gap-4"
         onSubmit={(event) => {
@@ -163,10 +166,10 @@ function Rename({ machine, onClose, onChanged }: { machine: Machine; onClose: ()
           });
         }}
       >
-        <Field label="Name" value={name} onChange={(event) => setName(event.target.value)} maxLength={64} required />
+        <Field label={t.name} value={name} onChange={(event) => setName(event.target.value)} maxLength={64} required />
         <Problem>{error}</Problem>
         <Button type="submit" variant="primary" disabled={busy}>
-          Save
+          {t.save}
         </Button>
       </form>
     </Dialog>
@@ -174,11 +177,12 @@ function Rename({ machine, onClose, onChanged }: { machine: Machine; onClose: ()
 }
 
 function ChangeRole({ machine, member, onClose }: { machine: Machine; member: Member; onClose: () => void }) {
+  const t = useT();
   const [role, setRole] = useState<Role>(member.role);
   const { busy, error, run } = useAction();
   return (
-    <Dialog title={`Role of ${member.name}`} onClose={onClose}>
-      <RoleSelect label="Role" value={role} onChange={setRole} />
+    <Dialog title={t.roleOf(member.name)} onClose={onClose}>
+      <RoleSelect label={t.role} value={role} onChange={setRole} />
       {role === "operator" && <OperatorWarning machine={machine} />}
       <Problem>{error}</Problem>
       <Button
@@ -191,7 +195,7 @@ function ChangeRole({ machine, member, onClose }: { machine: Machine; member: Me
           })
         }
       >
-        Save
+        {t.save}
       </Button>
     </Dialog>
   );

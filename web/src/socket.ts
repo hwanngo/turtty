@@ -4,6 +4,8 @@ const PING_EVERY = 25_000;
 const FIRST_DELAY = 500;
 const LONGEST_DELAY = 30_000;
 const STABLE = 60_000;
+const CONNECT_WITHIN = 10_000;
+const PONG_WITHIN = 3_000;
 
 export interface SocketEvents {
   message(message: ServiceMessage): void;
@@ -20,6 +22,7 @@ export class MachineSocket {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private ping: ReturnType<typeof setInterval> | undefined;
   private ceiling = FIRST_DELAY;
+  private deadline: ReturnType<typeof setTimeout> | undefined;
   private unanswered = 0;
   private stopped = false;
   private readonly url: string;
@@ -63,20 +66,22 @@ export class MachineSocket {
   }
 
   /** Coming back online or to the foreground should not wait for a backoff timer. */
-  private readonly hurry = () => {
+  private readonly hurry = (event: Event) => {
     if (document.visibilityState !== "visible" || this.stopped) return;
-    if (!this.socket) {
+    if (this.write("ping")) {
+      // A phone may have killed the connection silently while asleep.
+      clearTimeout(this.deadline);
+      this.deadline = setTimeout(() => this.restart(), PONG_WITHIN);
+    } else if (!this.socket || event.type === "online") {
       this.ceiling = FIRST_DELAY;
       this.connect();
-    } else {
-      // A phone may have killed the connection silently while asleep.
-      this.write("ping");
     }
   };
 
   private drop() {
     clearTimeout(this.timer);
     clearInterval(this.ping);
+    clearTimeout(this.deadline);
     const socket = this.socket;
     this.socket = null;
     if (socket) {
@@ -94,8 +99,13 @@ export class MachineSocket {
     this.unanswered = 0;
     const started = Date.now();
     let opened = false;
+    this.deadline = setTimeout(() => {
+      this.drop();
+      this.retry();
+    }, CONNECT_WITHIN);
     socket.onopen = () => {
       opened = true;
+      clearTimeout(this.deadline);
       this.ping = setInterval(() => {
         if (this.unanswered >= 2) {
           this.drop();
@@ -108,6 +118,7 @@ export class MachineSocket {
     };
     socket.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) => {
       this.unanswered = 0;
+      clearTimeout(this.deadline);
       if (typeof data !== "string") this.events.data(data);
       else if (data !== "pong") this.events.message(JSON.parse(data) as ServiceMessage);
     };

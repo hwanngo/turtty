@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, type HubState, type Machine, type User, api, messageOf, whenSignedOut } from "./api";
 import { useDirectory } from "./directory";
+import { useT } from "./i18n";
 import { setPrefs, usePrefs } from "./prefs";
 import type { SessionInfo } from "./protocol";
 import { go, machineLink, parseRoute, useHash } from "./route";
@@ -23,6 +24,7 @@ const MACHINES_SOON = 2_000;
 
 export function App() {
   const [state, setState] = useState<HubState | null>(null);
+  const t = useT();
   const [error, setError] = useState<string | null>(null);
   const route = parseRoute(useHash());
 
@@ -46,7 +48,7 @@ export function App() {
     return (
       <main className="grid min-h-dvh place-content-center gap-4 p-4 text-center">
         <Problem>{error}</Problem>
-        <Button onClick={load}>Try again</Button>
+        <Button onClick={load}>{t.tryAgain}</Button>
       </main>
     );
   }
@@ -64,6 +66,7 @@ const keyOf = (tab: Tab) => machineLink(tab.machine, tab.session);
 
 function Workspace({ user, version, onSignedOut }: { user: User; version: string; onSignedOut: () => void }) {
   const route = parseRoute(useHash());
+  const t = useT();
   const [machines, setMachines] = useState<Machine[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -117,7 +120,7 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
   if (active && ringing.has(active)) setRinging(without(ringing, active));
 
   const nameOf = (tab: Tab) =>
-    views.get(tab.machine)?.sessions?.find((session) => session.id === tab.session)?.name ?? "Session";
+    views.get(tab.machine)?.sessions?.find((session) => session.id === tab.session)?.name ?? t.session;
   const activeTab = tabs.find((tab) => keyOf(tab) === active);
   const title = activeTab ? nameOf(activeTab) : null;
   useEffect(() => {
@@ -130,7 +133,7 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
     return problem ? (
       <main className="grid min-h-dvh place-content-center gap-4 p-4 text-center">
         <Problem>{problem}</Problem>
-        <Button onClick={refresh}>Try again</Button>
+        <Button onClick={refresh}>{t.tryAgain}</Button>
       </main>
     ) : null;
   }
@@ -155,7 +158,7 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
           .filter((known) => views.get(known.id)?.online && views.get(known.id)?.role === "operator")
           .map((known): Command => ({
             id: `new ${known.id}`,
-            name: "New session",
+            name: t.newSession,
             detail: known.name,
             icon: "plus",
             run: () => setCreating(known),
@@ -163,17 +166,17 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
         ...machines.map((known): Command => ({
           id: known.id,
           name: known.name,
-          detail: "Machine",
+          detail: t.machine,
           icon: "machine",
           run: () => go(machineLink(known.id)),
         })),
-        { id: "add", name: "Add a machine", icon: "plus", run: () => setAdding(true) },
-        { id: "settings", name: "Settings", icon: "settings", run: () => go("#/settings") },
+        { id: "add", name: t.addMachine, icon: "plus", run: () => setAdding(true) },
+        { id: "settings", name: t.settings, icon: "settings", run: () => go("#/settings") },
       ]
     : [];
   return (
-    <div className="flex h-(--visible-height,100dvh) bg-page">
-      <aside className={`${home ? "w-full" : "hidden"} ${sidebar ? "md:block" : "md:hidden"} md:w-64 md:shrink-0 lg:w-68`}>
+    <div className="flex h-(--visible-height,100dvh) bg-page pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
+      <aside className={`${home ? "w-full" : "hidden"} ${sidebar ? "wide:block" : "wide:hidden"} wide:w-64 wide:shrink-0 lg:w-68`}>
         <Sidebar
           machines={machines}
           views={views}
@@ -186,14 +189,14 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
         />
       </aside>
       <main
-        className={`${home ? "hidden md:flex" : "flex"} min-w-0 flex-1 flex-col md:pr-2 md:pb-2 ${sidebar ? "" : "md:pl-2"}`}
+        className={`${home ? "hidden wide:flex" : "flex"} min-w-0 flex-1 flex-col wide:pr-2 wide:pb-2 ${sidebar ? "" : "wide:pl-2"}`}
       >
-        <div className={`${active ? "flex" : "hidden md:flex"} h-12 shrink-0 items-center gap-1 px-1 md:px-0`}>
-          <IconButton label="All sessions" icon="back" className="md:hidden" onClick={() => go("#/")} />
+        <div className={`${active ? "flex" : "hidden wide:flex"} h-12 shrink-0 items-center gap-1 px-1 wide:px-0`}>
+          <IconButton label={t.allSessions} icon="back" className="wide:hidden" onClick={() => go("#/")} />
           <IconButton
-            label={sidebar ? "Hide the sidebar" : "Show the sidebar"}
+            label={sidebar ? t.hideSidebar : t.showSidebar}
             icon="sidebar"
-            className="hidden! md:inline-flex!"
+            className="hidden! wide:inline-flex!"
             onClick={() => setPrefs({ sidebar: !sidebar })}
           />
           <ul className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
@@ -209,19 +212,19 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
                   <a
                     href={key}
                     aria-current={key === active ? "page" : undefined}
-                    className="flex h-10 max-w-60 items-center gap-2 rounded-lg pl-3 text-sm md:h-8.5"
-                    title={`${name} on ${where}`}
+                    className="flex h-11 max-w-60 items-center gap-2 rounded-lg pl-3 text-sm mouse:h-8.5"
+                    title={t.sessionOn(name, where ?? "")}
                   >
                     <span className="truncate font-medium">{name}</span>
                     {machines.length > 1 && <span className="truncate text-soft">{where}</span>}
                     {ringing.has(key) && key !== active && (
-                      <span className="size-2 shrink-0 rounded-full bg-warn" role="img" aria-label="Bell" />
+                      <span className="size-2 shrink-0 rounded-full bg-warn" role="img" aria-label={t.bell} />
                     )}
                   </a>
                   <IconButton
-                    label={`Close tab ${name}`}
+                    label={t.closeTab(name)}
                     icon="close"
-                    className="md:min-h-8.5! md:w-8!"
+                    className="mouse:min-h-8.5! mouse:w-8!"
                     onClick={() => close(tab)}
                   />
                 </li>
@@ -229,7 +232,7 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
             })}
           </ul>
         </div>
-        <div className="relative min-h-0 flex-1 overflow-hidden md:rounded-xl md:border md:border-line">
+        <div className="relative min-h-0 flex-1 overflow-hidden wide:rounded-xl wide:border wide:border-line">
           {tabs.map((tab) => {
             const key = keyOf(tab);
             return (
@@ -251,8 +254,8 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
                 (machine ? (
                   <MachinePage key={machine.id} machine={machine} me={user.id} onChanged={refresh} />
                 ) : (
-                  <Page title="Machine not found">
-                    <p className="text-sm text-soft">It was removed, or is no longer shared with you.</p>
+                  <Page title={t.machineMissing}>
+                    <p className="text-sm text-soft">{t.machineMissingDetail}</p>
                   </Page>
                 ))}
               {home && (
@@ -262,8 +265,8 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
           )}
           {active && !machine && (
             <div className="absolute inset-0 bg-panel">
-              <Page title="Machine not found">
-                <p className="text-sm text-soft">It was removed, or is no longer shared with you.</p>
+              <Page title={t.machineMissing}>
+                <p className="text-sm text-soft">{t.machineMissingDetail}</p>
               </Page>
             </div>
           )}
@@ -285,12 +288,12 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
       )}
       {ending && directory && (
         <Confirm
-          title={`End ${ending.session.name}?`}
-          action="End session"
+          title={t.endTitle(ending.session.name)}
+          action={t.endAction}
           run={() => directory.close(ending.machine.id, ending.session.id)}
           onClose={() => setEnding(null)}
         >
-          This stops every program running in it on {ending.machine.name}, for everyone.
+          {t.endDetail(ending.machine.name)}
         </Confirm>
       )}
     </div>
@@ -339,8 +342,13 @@ function useKeyboardInset() {
   useEffect(() => {
     const viewport = window.visualViewport;
     if (!viewport) return;
-    const update = () =>
-      document.documentElement.style.setProperty("--visible-height", `${Math.round(viewport.height)}px`);
+    const update = () => {
+      // Zooming in shrinks the viewport too, but must not squeeze the page.
+      const height = Math.round(viewport.height * viewport.scale);
+      document.documentElement.style.setProperty("--visible-height", `${height}px`);
+      // Safari also scrolls the page to reveal the field, which now fits anyway.
+      if (viewport.scale === 1) scrollTo(0, 0);
+    };
     update();
     viewport.addEventListener("resize", update);
     return () => viewport.removeEventListener("resize", update);

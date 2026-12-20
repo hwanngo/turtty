@@ -14,6 +14,14 @@ export function arrowKey(arrow: Arrow, applicationMode: boolean): string {
   return `\x1b${applicationMode ? "O" : "["}${letter}`;
 }
 
+export type PageKey = "pageUp" | "pageDown" | "home" | "end";
+
+export function pageKey(key: PageKey, applicationMode: boolean): string {
+  if (key === "pageUp") return "\x1b[5~";
+  if (key === "pageDown") return "\x1b[6~";
+  return `\x1b${applicationMode ? "O" : "["}${key === "home" ? "H" : "F"}`;
+}
+
 /** Text from an OSC 52 sequence, or null if it asks to read the clipboard or is malformed. */
 export function clipboardOffer(data: string): string | null {
   const encoded = data.slice(data.indexOf(";") + 1);

@@ -1,4 +1,5 @@
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { useT } from "../i18n";
 import { type Command, matching } from "./commands";
 import { Icon } from "./kit";
 
@@ -23,6 +24,7 @@ export function usePaletteKey(onOpen: () => void) {
 }
 
 export function Palette({ commands, onClose }: { commands: Command[]; onClose: () => void }) {
+  const t = useT();
   const dialog = useRef<HTMLDialogElement>(null);
   const id = useId();
   const [query, setQuery] = useState("");
@@ -53,24 +55,24 @@ export function Palette({ commands, onClose }: { commands: Command[]; onClose: (
   return (
     <dialog
       ref={dialog}
-      aria-label="Go to"
+      aria-label={t.goTo}
       onCancel={(event) => {
         event.preventDefault();
         onClose();
       }}
       onClick={(event) => event.target === dialog.current && onClose()}
-      className="palette w-full max-w-none overflow-hidden rounded-t-2xl border border-line bg-panel text-ink shadow-2xl md:max-w-xl md:rounded-2xl"
+      className="palette w-full max-w-none overflow-hidden rounded-t-2xl border border-line bg-panel text-ink shadow-2xl wide:max-w-xl wide:rounded-2xl"
     >
       <div className="flex items-center gap-3 border-b border-line px-4">
         <Icon name="search" className="size-4.5 text-soft" />
         <input
           autoFocus
           role="combobox"
-          aria-label="Session, machine or action"
+          aria-label={t.searchPlaceholder}
           aria-expanded="true"
           aria-controls={id}
           aria-activedescendant={found[index] ? `${id}-${index}` : undefined}
-          placeholder="Session, machine or action"
+          placeholder={t.searchPlaceholder}
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
@@ -83,7 +85,7 @@ export function Palette({ commands, onClose }: { commands: Command[]; onClose: (
           className="h-13 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-soft"
         />
       </div>
-      <ul id={id} role="listbox" aria-label="Results" className="max-h-[50dvh] overflow-y-auto p-2">
+      <ul id={id} role="listbox" aria-label={t.results} className="max-h-[50dvh] overflow-y-auto p-2">
         {found.map((command, position) => (
           <li
             key={command.id}
@@ -103,7 +105,7 @@ export function Palette({ commands, onClose }: { commands: Command[]; onClose: (
           </li>
         ))}
       </ul>
-      {found.length === 0 && <p className="px-5 pb-5 text-sm text-soft">Nothing matches “{query}”.</p>}
+      {found.length === 0 && <p className="px-5 pb-5 text-sm text-soft">{t.nothingMatches(query)}</p>}
     </dialog>
   );
 }

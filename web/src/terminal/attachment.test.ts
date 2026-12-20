@@ -8,6 +8,8 @@ let typed: string[];
 let screen: string;
 let draws: (() => void)[];
 let restarts: number;
+let slowReset = false;
+let shown = size;
 let attachment: Attachment;
 
 function output(offset: number, text: string): ArrayBuffer {
@@ -41,16 +43,22 @@ const type = (text: string) => attachment.input(new TextEncoder().encode(text));
 
 beforeEach(() => {
   vi.useFakeTimers();
+  slowReset = false;
+  shown = size;
   [sent, typed, screen, draws, restarts] = [[], [], "", [], 0];
   attachment = new Attachment(
     "tmux:$1@1",
     {
-      size: () => size,
+      size: () => shown,
       write: (bytes, done) => {
         screen += new TextDecoder().decode(bytes);
         draws.push(done);
       },
-      reset: () => (screen = ""),
+      reset: (done) => {
+        screen = "";
+        if (slowReset) draws.push(done);
+        else done();
+      },
       resize: () => undefined,
     },
     () => ({
@@ -147,4 +155,23 @@ test("ignores replies to an earlier attach", () => {
   attachment.message(online());
   attachment.message(stale);
   expect(attachment.state.kind).toBe("connecting");
+});
+
+test("answers to the previous client's output do not reach the next one", () => {
+  slowReset = true;
+  attachment.message(online());
+  attachment.message(attached());
+  expect(type("stale answer")).toBe(false);
+  draw();
+  expect(type("a")).toBe(true);
+  expect(typed).toEqual(["a"]);
+});
+
+test("reports a size that changed while attaching", () => {
+  attachment.message(online());
+  shown = { cols: 80, rows: 30 };
+  attachment.resized(shown);
+  expect(sent.filter((m) => m.type === "resize")).toEqual([]);
+  attachment.message(attached());
+  expect(sent.filter((m) => m.type === "resize")).toEqual([{ type: "resize", size: shown }]);
 });

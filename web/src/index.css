@@ -1,5 +1,18 @@
 @import "tailwindcss";
 
+/* Room for a sidebar. A phone on its side is wide enough, but far too low. */
+@custom-variant wide {
+  @media (width >= 60rem), ((width >= 48rem) and (height >= 27rem)) {
+    @slot;
+  }
+}
+/* Controls may be small and appear on hover only for a precise pointer, whatever the screen size. */
+@custom-variant mouse {
+  @media (hover: hover) and (pointer: fine) {
+    @slot;
+  }
+}
+
 /* Icons that shells, editors and tmux themes print. Downloaded only when one is on screen. */
 @font-face {
   font-family: "Terminal Symbols";
@@ -76,6 +89,8 @@
   }
   /* A sheet at the bottom of a phone, a window elsewhere. */
   dialog {
+    /* Above the on-screen keyboard, which covers the page on iOS. */
+    bottom: calc(100dvh - var(--visible-height, 100dvh));
     margin: auto auto 0;
     transition:
       opacity 0.16s ease-out,
@@ -88,7 +103,7 @@
   dialog::backdrop {
     background: rgb(4 10 8 / 0.55);
   }
-  @media (width >= 48rem) {
+  @media (width >= 60rem), ((width >= 48rem) and (height >= 27rem)) {
     dialog {
       margin: auto;
     }
@@ -111,6 +126,10 @@
 .xterm {
   height: 100%;
 }
+/* Safari zooms into any field with smaller text. */
+.xterm .xterm-helper-textarea {
+  font-size: 16px;
+}
 .xterm .xterm-viewport {
   background: transparent !important;
 }
@@ -132,6 +151,20 @@
   }
   to {
     opacity: 0.8;
+  }
+}
+
+/* Chosen colours are replaced in this mode, and with them every highlight that is only a background. */
+@media (forced-colors: active) {
+  [aria-current="page"],
+  [aria-selected="true"],
+  [aria-pressed="true"],
+  label:has(:checked) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  [role="img"] {
+    border: 1px solid CanvasText;
   }
 }
 

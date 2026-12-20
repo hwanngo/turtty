@@ -1,14 +1,11 @@
 import { expect, test } from "vitest";
-import { readPrefs } from "./prefs";
+import { validPrefs } from "./prefs";
 
 test("falls back to the defaults for anything it does not understand", () => {
-  const standard = { theme: "system", fontSize: 14, sidebar: true };
-  for (const stored of [null, "", "null", "[]", "{", '{"theme":"pink","fontSize":900}']) {
-    expect(readPrefs(stored)).toEqual(standard);
+  const standard = { theme: "system", locale: null, fontSize: 14, sidebar: true };
+  for (const stored of [undefined, null, "", [], { theme: "pink", locale: "xx", fontSize: 900 }]) {
+    expect(validPrefs(stored)).toEqual(standard);
   }
-  expect(readPrefs('{"theme":"dark","fontSize":18,"sidebar":false}')).toEqual({
-    theme: "dark",
-    fontSize: 18,
-    sidebar: false,
-  });
+  const chosen = { theme: "dark", locale: "vi-VN", fontSize: 18, sidebar: false };
+  expect(validPrefs(chosen)).toEqual(chosen);
 });

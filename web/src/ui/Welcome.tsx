@@ -1,12 +1,13 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { type CodeDetails, type HubState, api, messageOf, register, signIn } from "../api";
+import { useT } from "../i18n";
 import { go } from "../route";
 import { Button, Field, Icon, Problem, useAction } from "./kit";
 
 function Card({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="grid min-h-dvh bg-page md:grid-cols-[minmax(24rem,2fr)_3fr] md:p-3">
-      <main className="grid content-between gap-8 p-6 md:p-8">
+    <div className="grid min-h-dvh bg-page wide:grid-cols-[minmax(24rem,2fr)_3fr] wide:p-3">
+      <main className="grid content-between gap-8 p-6 wide:p-8">
         <div className="flex items-center gap-2.5">
           <img src="/icon.svg" alt="" className="size-7" />
           <span className="font-semibold">turtty</span>
@@ -24,16 +25,17 @@ function Card({ title, children }: { title: string; children: ReactNode }) {
 
 /** What the product is, set like the thing it shows: a terminal with tmux's status line. */
 function Stage() {
+  const t = useT();
   return (
     <div
       aria-hidden="true"
-      className="hidden flex-col overflow-hidden rounded-xl border border-line bg-stage font-mono text-[#dfe7e3] md:flex"
+      className="hidden flex-col overflow-hidden rounded-xl border border-line bg-stage font-mono text-[#dfe7e3] wide:flex"
     >
       <p className="flex flex-1 items-center p-10 text-3xl leading-snug lg:p-16 lg:text-5xl lg:leading-snug">
         <span>
-          Your tmux sessions,
+          {t.tagline[0]}
           <br />
-          from any browser
+          {t.tagline[1]}
           <span className="cursor ml-3 inline-block h-[1.05em] w-[0.6em] translate-y-[0.18em] bg-[#7fdca4]" />
         </span>
       </p>
@@ -46,31 +48,31 @@ function Stage() {
 }
 
 export function SignIn({ setup, onDone }: { setup: boolean; onDone: () => void }) {
+  const t = useT();
   const { busy, error, run } = useAction();
   if (setup) {
     return (
-      <Card title="This hub has no owner yet">
+      <Card title={t.noOwner}>
         <p className="text-sm text-soft">
-          Open the setup link printed when the hub started. To get a new one, run this on the hub's machine:
+          {t.noOwnerDetail}
         </p>
         <code className="rounded-lg border border-line bg-panel px-3 py-2 text-sm">turtty setup-code</code>
-        <p className="text-sm text-soft">On Cloudflare, use the setup code you chose when deploying.</p>
+        <p className="text-sm text-soft">{t.noOwnerCloudflare}</p>
         <EnterCode />
       </Card>
     );
   }
   return (
-    <Card title="Sign in to reach your terminals">
+    <Card title={t.signInTitle}>
       <Button variant="primary" disabled={busy} onClick={() => void run(signIn).then((ok) => ok && onDone())}>
-        <Icon name="key" className="size-4.5" /> Sign in with a passkey
+        <Icon name="key" className="size-4.5" /> {t.signIn}
       </Button>
       <Problem>{error}</Problem>
       <details className="text-sm text-soft">
-        <summary className="py-2">New here, or on a new device?</summary>
+        <summary className="py-2">{t.newHere}</summary>
         <div className="grid gap-3 pt-2">
           <p>
-            Open the invitation you were sent. For a new device, choose “Add a device” in the settings of a browser
-            that is already signed in.
+            {t.newHereDetail}
           </p>
           <EnterCode />
         </div>
@@ -80,6 +82,7 @@ export function SignIn({ setup, onDone }: { setup: boolean; onDone: () => void }
 }
 
 function EnterCode() {
+  const t = useT();
   const [code, setCode] = useState("");
   return (
     <form
@@ -90,7 +93,7 @@ function EnterCode() {
       }}
     >
       <Field
-        label="Link or code"
+        label={t.linkOrCode}
         value={code}
         onChange={(event) => setCode(event.target.value)}
         autoComplete="off"
@@ -98,12 +101,13 @@ function EnterCode() {
         spellCheck={false}
         required
       />
-      <Button type="submit">Continue</Button>
+      <Button type="submit">{t.continue}</Button>
     </form>
   );
 }
 
 export function Join({ code, state, onDone }: { code: string; state: HubState; onDone: () => void }) {
+  const t = useT();
   const [details, setDetails] = useState<CodeDetails | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [name, setName] = useState("");
@@ -129,17 +133,17 @@ export function Join({ code, state, onDone }: { code: string; state: HubState; o
 
   if (problem) {
     return (
-      <Card title="This link does not work">
-        <p className="text-sm text-soft">{problem} Links work once and expire, so ask for a new one.</p>
-        <Button onClick={() => go("#/", true)}>Go to the start page</Button>
+      <Card title={t.badLink}>
+        <p className="text-sm text-soft">{problem} {t.badLinkDetail}</p>
+        <Button onClick={() => go("#/", true)}>{t.toStart}</Button>
       </Card>
     );
   }
-  if (!details) return <Card title="Checking the link…">{null}</Card>;
+  if (!details) return <Card title={t.checkingLink}>{null}</Card>;
   if (details.kind === "pair") {
     return (
-      <Card title="This code connects a machine">
-        <p className="text-sm text-soft">Run this on the machine you want to add:</p>
+      <Card title={t.pairTitle}>
+        <p className="text-sm text-soft">{t.pairDetail}</p>
         <code className="rounded-lg border border-line bg-panel px-3 py-2 text-sm break-all">
           turtty pair {location.origin} {code}
         </code>
@@ -148,25 +152,26 @@ export function Join({ code, state, onDone }: { code: string; state: HubState; o
   }
 
   const invited = details.kind === "invite";
-  const access = details.role === "operator" ? "control" : "watch";
-  if (invited && details.machine && state.user) {
+  const invitation =
+    details.machine && t.invites(details.inviter ?? "", details.role ?? "viewer", details.machine);
+  if (invited && invitation && state.user) {
     return (
-      <Card title={`${details.inviter} invites you to ${access} ${details.machine}`}>
-        <p className="text-sm text-soft">You are signed in as {state.user.name}.</p>
+      <Card title={invitation}>
+        <p className="text-sm text-soft">{t.signedInAs(state.user.name)}</p>
         <Button variant="primary" disabled={busy} onClick={() => finish(() => api.acceptInvite(code))}>
-          Accept
+          {t.accept}
         </Button>
         <Problem>{error}</Problem>
-        <Button onClick={() => go("#/", true)}>Not now</Button>
+        <Button onClick={() => go("#/", true)}>{t.notNow}</Button>
       </Card>
     );
   }
 
   const newAccount = invited || state.setup_required;
-  let title = "Add this device to your account";
-  if (details.kind === "setup") title = state.setup_required ? "Create the owner account" : "Restore the owner account";
-  else if (details.machine) title = `${details.inviter} invites you to ${access} ${details.machine}`;
-  else if (invited) title = `${details.inviter} invites you to this hub`;
+  let title = t.addThisDevice;
+  if (details.kind === "setup") title = state.setup_required ? t.createOwner : t.restoreOwner;
+  else if (invitation) title = invitation;
+  else if (invited) title = t.invitesHub(details.inviter ?? "");
   return (
     <Card title={title}>
       <form
@@ -178,8 +183,8 @@ export function Join({ code, state, onDone }: { code: string; state: HubState; o
       >
         {newAccount && (
           <Field
-            label="Your name"
-            hint="People you share machines with see this name."
+            label={t.yourName}
+            hint={t.yourNameHint}
             value={name}
             onChange={(event) => setName(event.target.value)}
             autoComplete="name"
@@ -188,19 +193,19 @@ export function Join({ code, state, onDone }: { code: string; state: HubState; o
           />
         )}
         <Button type="submit" variant="primary" disabled={busy}>
-          <Icon name="key" className="size-4.5" /> Create a passkey
+          <Icon name="key" className="size-4.5" /> {t.createPasskey}
         </Button>
         <Problem>{error}</Problem>
       </form>
       <p className="text-sm text-soft">
-        A passkey replaces a password. Your device keeps it and asks for your fingerprint, face or PIN.
+        {t.passkeyDetail}
       </p>
       {details.kind === "setup" && !state.setup_required && (
-        <p className="text-sm text-warn">This signs the owner out of every other browser.</p>
+        <p className="text-sm text-warn">{t.restoreWarning}</p>
       )}
       {invited && details.machine && (
         <Button disabled={busy} onClick={() => void run(signIn).then((ok) => ok && onDone())}>
-          I already have an account
+          {t.haveAccount}
         </Button>
       )}
     </Card>

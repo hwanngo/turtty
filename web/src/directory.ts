@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { messageOf } from "./api";
 import type { BrowserMessage, PresetInfo, Role, ServiceMessage, SessionInfo } from "./protocol";
 import { MachineSocket } from "./socket";
 
@@ -92,7 +93,7 @@ export class Directory {
         const { sessions, presets } = reply;
         this.update(machine, { sessions, presets, problem: null });
       },
-      (error: Error) => this.update(machine, { problem: error.message }),
+      (error: Error) => this.update(machine, { problem: messageOf(error) }),
     );
   }
 
@@ -148,7 +149,7 @@ export class Directory {
     if (!waiting) return;
     pending.delete(message.request_id);
     clearTimeout(waiting.timer);
-    if (message.type === "error") waiting.reject(new Error(sentence(message.message)));
+    if (message.type === "error") waiting.reject(new Error(message.message));
     else waiting.resolve(message);
   }
 
@@ -169,11 +170,6 @@ function failAll(pending: Map<number, Pending>, reason: string) {
     reject(new Error(reason));
   }
   pending.clear();
-}
-
-function sentence(text: string): string {
-  const capitalised = text.charAt(0).toUpperCase() + text.slice(1);
-  return /[.!?]$/.test(capitalised) ? capitalised : `${capitalised}.`;
 }
 
 const none: ReadonlyMap<string, MachineView> = new Map();

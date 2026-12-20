@@ -1,55 +1,35 @@
-import { useSyncExternalStore } from "react";
+import { create } from "zustand";
+import { persist } from "zustand/middleware";
 
 export type Theme = "system" | "light" | "dark";
+export const LOCALES = ["en-US", "vi-VN"] as const;
+export type Locale = (typeof LOCALES)[number];
+export const FONT_SIZES = [10, 12, 13, 14, 16, 18];
 
 /** Choices kept in this browser. */
 export interface Prefs {
   theme: Theme;
+  /** Null until somebody chooses; the browser's own language applies. */
+  locale: Locale | null;
   fontSize: number;
   sidebar: boolean;
 }
 
-export const FONT_SIZES = [12, 13, 14, 16, 18];
-const STORAGE = "prefs";
-const standard: Prefs = { theme: "system", fontSize: 14, sidebar: true };
+const standard: Prefs = { theme: "system", locale: null, fontSize: 14, sidebar: true };
 
-export function readPrefs(stored: string | null): Prefs {
-  let found: Partial<Record<keyof Prefs, unknown>>;
-  try {
-    found = (JSON.parse(stored ?? "{}") ?? {}) as typeof found;
-  } catch {
-    return standard;
-  }
+/** Storage may hold anything, also from another version. */
+export function validPrefs(stored: unknown): Prefs {
+  const found = (typeof stored === "object" && stored ? stored : {}) as Partial<Record<keyof Prefs, unknown>>;
   return {
     theme: found.theme === "light" || found.theme === "dark" ? found.theme : "system",
+    locale: LOCALES.find((locale) => locale === found.locale) ?? null,
     fontSize: FONT_SIZES.find((size) => size === found.fontSize) ?? standard.fontSize,
     sidebar: found.sidebar !== false,
   };
 }
 
-let prefs: Prefs | null = null;
-const listeners = new Set<() => void>();
+export const usePrefs = create<Prefs>()(
+  persist(() => standard, { name: "prefs", version: 1, merge: (stored) => validPrefs(stored) }),
+);
 
-function current(): Prefs {
-  return (prefs ??= readPrefs(localStorage.getItem(STORAGE)));
-}
-
-export function setPrefs(change: Partial<Prefs>) {
-  prefs = { ...current(), ...change };
-  localStorage.setItem(STORAGE, JSON.stringify(prefs));
-  applyTheme();
-  for (const listener of listeners) listener();
-}
-
-/** All colours are defined for both schemes, so choosing one is enough. */
-export function applyTheme() {
-  const { theme } = current();
-  document.documentElement.style.colorScheme = theme === "system" ? "" : theme;
-}
-
-export function usePrefs(): Prefs {
-  return useSyncExternalStore((listener) => {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-  }, current);
-}
+export const setPrefs = (change: Partial<Prefs>) => usePrefs.setState(change);

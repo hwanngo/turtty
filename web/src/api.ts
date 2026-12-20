@@ -1,3 +1,4 @@
+import { translateError } from "./i18n";
 import type { Role } from "./protocol";
 
 export interface User {
@@ -87,7 +88,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   const failure = reply as { error?: string; message?: string } | null;
   const message = failure?.message ?? `The hub answered with status ${response.status}.`;
   if (response.status === 401) onSignedOut();
-  throw new ApiError(response.status, failure?.error ?? "unknown", message.charAt(0).toUpperCase() + message.slice(1));
+  throw new ApiError(response.status, failure?.error ?? "unknown", message);
 }
 
 /** Runs a change, asking for the passkey first if the last check is too old. */
@@ -179,5 +180,5 @@ export const api = {
 };
 
 export function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : "Something went wrong.";
+  return translateError(error instanceof Error ? error.message : "");
 }

@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { messageOf } from "../api";
+import { useLocale, useT } from "../i18n";
 
 export type IconName = keyof typeof icons;
 
@@ -61,7 +62,7 @@ export function Button({ variant = "secondary", className = "", type = "button",
   return (
     <button
       type={type}
-      className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 text-sm transition-colors disabled:opacity-50 md:min-h-9 md:px-3 ${variants[variant]} ${className}`}
+      className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 text-sm transition-colors disabled:opacity-50 mouse:min-h-9 mouse:px-3 ${variants[variant]} ${className}`}
       {...rest}
     />
   );
@@ -70,14 +71,14 @@ export function Button({ variant = "secondary", className = "", type = "button",
 /** Icon-only button; the label is read out and shown as a tooltip. */
 export function IconButton({ label, icon, className = "", ...rest }: ButtonProps & { label: string; icon: keyof typeof icons }) {
   return (
-    <Button variant="plain" aria-label={label} title={label} className={`w-11 px-0! md:w-9 ${className}`} {...rest}>
+    <Button variant="plain" aria-label={label} title={label} className={`w-11 shrink-0 px-0! mouse:w-9 ${className}`} {...rest}>
       <Icon name={icon} />
     </Button>
   );
 }
 
 const fieldStyle =
-  "min-h-11 w-full rounded-lg border border-field bg-raised px-3 text-base text-ink md:min-h-9 md:text-sm";
+  "min-h-11 w-full rounded-lg border border-field bg-raised px-3 text-base text-ink mouse:min-h-9 mouse:text-sm";
 
 export function Field({ label, hint, ...rest }: InputHTMLAttributes<HTMLInputElement> & { label: string; hint?: string }) {
   const id = useId();
@@ -117,7 +118,7 @@ export function Choice<T extends string | number>({ label, value, options, onCha
             key={option.value}
             className={`cursor-pointer text-sm outline-offset-2 outline-accent transition-colors has-focus-visible:outline-2 ${
               compact
-                ? "grid min-h-10 min-w-11 place-items-center rounded-md px-3 text-soft hover:text-ink has-checked:bg-raised has-checked:font-medium has-checked:text-ink has-checked:shadow-sm md:min-h-8"
+                ? "grid min-h-10 min-w-11 place-items-center rounded-md px-3 text-soft hover:text-ink has-checked:bg-raised has-checked:font-medium has-checked:text-ink has-checked:shadow-sm mouse:min-h-8"
                 : "flex min-h-11 items-center gap-3 rounded-lg border border-line bg-raised px-3 py-2 hover:border-field has-checked:border-accent has-checked:bg-accent/8"
             }`}
           >
@@ -171,6 +172,7 @@ export function useAction() {
 export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
+  const t = useT();
   useEffect(() => {
     const dialog = ref.current;
     dialog?.showModal();
@@ -184,15 +186,15 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
         event.preventDefault();
         onClose();
       }}
-      className="max-h-[90dvh] w-full max-w-none overflow-y-auto rounded-t-2xl border border-line bg-panel pb-[env(safe-area-inset-bottom)] text-ink shadow-2xl md:max-w-md md:rounded-2xl"
+      className="max-h-[90dvh] w-full max-w-none overflow-y-auto rounded-t-2xl border border-line bg-panel pb-[env(safe-area-inset-bottom)] text-ink shadow-2xl wide:max-w-md wide:rounded-2xl"
     >
       <div className="flex items-center justify-between gap-2 pt-3 pr-3 pb-2 pl-5">
-        <h2 id={id} className="truncate text-lg font-semibold">
+        <h2 id={id} className="min-w-0 text-lg font-semibold wrap-anywhere">
           {title}
         </h2>
-        <IconButton label="Close" icon="close" onClick={onClose} />
+        <IconButton label={t.close} icon="close" onClick={onClose} />
       </div>
-      <div className="grid gap-4 px-5 pb-5">{children}</div>
+      <div className="grid grid-cols-1 gap-4 px-5 pb-5">{children}</div>
     </dialog>
   );
 }
@@ -207,12 +209,13 @@ interface ConfirmProps {
 
 export function Confirm({ title, action, run, onClose, children }: ConfirmProps) {
   const { busy, error, run: start } = useAction();
+  const t = useT();
   return (
     <Dialog title={title} onClose={onClose}>
       <div className="text-sm">{children}</div>
       <Problem>{error}</Problem>
       <div className="flex justify-end gap-2">
-        <Button onClick={onClose}>Cancel</Button>
+        <Button onClick={onClose}>{t.cancel}</Button>
         <Button
           className="bg-danger! text-panel! hover:opacity-90"
           disabled={busy}
@@ -229,6 +232,7 @@ export function Confirm({ title, action, run, onClose, children }: ConfirmProps)
 
 export function CopyText({ label, text }: { label: string; text: string }) {
   const [copied, setCopied] = useState(false);
+  const t = useT();
   const copy = async () => {
     await navigator.clipboard.writeText(text);
     setCopied(true);
@@ -238,7 +242,7 @@ export function CopyText({ label, text }: { label: string; text: string }) {
     <div className="flex items-center gap-1 rounded-lg border border-line bg-page py-1 pr-1 pl-3">
       <code className="min-w-0 flex-1 overflow-x-auto py-1 text-sm whitespace-nowrap select-all">{text}</code>
       <IconButton
-        label={copied ? "Copied" : label}
+        label={copied ? t.copied : label}
         icon={copied ? "check" : "copy"}
         onClick={() => void copy().catch(() => undefined)}
       />
@@ -246,11 +250,11 @@ export function CopyText({ label, text }: { label: string; text: string }) {
   );
 }
 
-const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
-
 /** `at` is in seconds. */
 export function When({ at }: { at: number }) {
   const [now] = useState(() => Date.now() / 1000);
+  const locale = useLocale();
+  const t = useT();
   const seconds = at - now;
   const units: [Intl.RelativeTimeFormatUnit, number][] = [
     ["day", 86_400],
@@ -258,16 +262,19 @@ export function When({ at }: { at: number }) {
     ["minute", 60],
   ];
   const unit = units.find(([, length]) => Math.abs(seconds) >= length);
-  const text = unit ? relative.format(Math.round(seconds / unit[1]), unit[0]) : "just now";
-  return <time title={new Date(at * 1000).toLocaleString()}>{text}</time>;
+  const text = unit
+    ? new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(Math.round(seconds / unit[1]), unit[0])
+    : t.justNow;
+  return <time title={new Date(at * 1000).toLocaleString(locale)}>{text}</time>;
 }
 
 export function StatusDot({ online }: { online: boolean }) {
+  const t = useT();
   return (
     <span
       className={`size-2 shrink-0 rounded-full ${online ? "bg-accent ring-3 ring-accent/20" : "border border-field"}`}
       role="img"
-      aria-label={online ? "Online" : "Offline"}
+      aria-label={online ? t.online : t.offline}
     />
   );
 }

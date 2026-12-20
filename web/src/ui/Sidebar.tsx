@@ -1,5 +1,6 @@
 import type { Machine } from "../api";
 import type { MachineView } from "../directory";
+import { useT } from "../i18n";
 import type { SessionInfo } from "../protocol";
 import { go, machineLink } from "../route";
 import { paletteKeys } from "./Palette";
@@ -17,27 +18,28 @@ interface Props {
 }
 
 export function Sidebar({ machines, views, current, problem, onAdd, onSearch, onCreate, onEnd }: Props) {
+  const t = useT();
   return (
-    <nav aria-label="Machines" className="flex h-full flex-col">
-      <div className="flex h-14 shrink-0 items-center gap-1 pr-2 pl-3 md:h-12">
-        <a href="#/" className="flex min-h-9 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-1.5 font-semibold">
+    <nav aria-label={t.machines} className="flex h-full flex-col">
+      <div className="flex h-14 shrink-0 items-center gap-1 pr-2 pl-3 wide:h-12">
+        <a href="#/" className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-1.5 font-semibold mouse:min-h-9">
           <img src="/icon.svg" alt="" className="size-6" />
           <span className="truncate">turtty</span>
         </a>
-        <IconButton label="Settings" icon="settings" onClick={() => go("#/settings")} />
+        <IconButton label={t.settings} icon="settings" onClick={() => go("#/settings")} />
       </div>
       <div className="px-3 pb-2">
         <button
           type="button"
           onClick={onSearch}
-          className="flex min-h-11 w-full items-center gap-2 rounded-lg border border-line bg-panel px-2.5 text-sm text-soft transition-colors hover:border-field hover:text-ink md:min-h-9"
+          className="flex min-h-11 w-full items-center gap-2 rounded-lg border border-line bg-panel px-2.5 text-sm text-soft transition-colors hover:border-field hover:text-ink mouse:min-h-9"
         >
           <Icon name="search" className="size-4" />
-          <span className="flex-1 text-left">Go to…</span>
-          <kbd className="font-sans text-xs pointer-coarse:hidden">{paletteKeys}</kbd>
+          <span className="flex-1 text-left">{t.goTo}</span>
+          <kbd className="hidden font-sans text-xs mouse:block">{paletteKeys}</kbd>
         </button>
       </div>
-      <div className="grid min-h-0 flex-1 content-start gap-5 overflow-y-auto px-3 pt-2 pb-4">
+      <div className="grid min-h-0 flex-1 grid-cols-1 content-start gap-5 overflow-y-auto px-3 pt-2 pb-4">
         <Problem>{problem}</Problem>
         {machines.map((machine) => (
           <MachineSection
@@ -50,7 +52,7 @@ export function Sidebar({ machines, views, current, problem, onAdd, onSearch, on
           />
         ))}
         <Button variant="plain" className="justify-start px-2!" onClick={onAdd}>
-          <Icon name="plus" className="size-4" /> Add a machine
+          <Icon name="plus" className="size-4" /> {t.addMachine}
         </Button>
       </div>
     </nav>
@@ -63,14 +65,15 @@ interface SectionProps extends Pick<Props, "current" | "onCreate" | "onEnd"> {
 }
 
 const item =
-  "flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 text-sm transition-colors hover:bg-hover aria-[current=page]:bg-hover aria-[current=page]:text-ink md:min-h-8.5";
+  "flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 text-sm transition-colors hover:bg-hover aria-[current=page]:bg-hover aria-[current=page]:text-ink mouse:min-h-8.5";
 
 function MachineSection({ machine, view, current, onCreate, onEnd }: SectionProps) {
+  const t = useT();
   const online = view?.connected ? view.online : machine.online;
   const operator = view?.role === "operator";
   const link = machineLink(machine.id);
   return (
-    <section aria-label={machine.name}>
+    <section aria-label={machine.name} className="min-w-0">
       <div className="flex items-center">
         <a href={link} className={item} aria-current={current === link ? "page" : undefined}>
           <span className="grid size-4 place-items-center">
@@ -80,11 +83,11 @@ function MachineSection({ machine, view, current, onCreate, onEnd }: SectionProp
           {machine.role !== "owner" && <span className="truncate text-soft">{machine.owner}</span>}
         </a>
         {online && operator && view.presets.length > 0 && (
-          <IconButton label={`New session on ${machine.name}`} icon="plus" onClick={() => onCreate(machine)} />
+          <IconButton label={t.newSessionOn(machine.name)} icon="plus" onClick={() => onCreate(machine)} />
         )}
       </div>
       {online ? (
-        <ul className="mt-0.5 grid gap-0.5">
+        <ul className="mt-0.5 grid grid-cols-1 gap-0.5">
           {view?.sessions?.map((session) => {
             const target = machineLink(machine.id, session.id);
             return (
@@ -100,9 +103,9 @@ function MachineSection({ machine, view, current, onCreate, onEnd }: SectionProp
                 </a>
                 {operator && (
                   <IconButton
-                    label={`End ${session.name}`}
+                    label={t.endSession(session.name)}
                     icon="close"
-                    className="absolute! right-0 md:min-h-8.5! md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+                    className="absolute! right-0 mouse:min-h-8.5! mouse:opacity-0 mouse:group-hover:opacity-100 mouse:focus-visible:opacity-100"
                     onClick={() => onEnd(machine, session)}
                   />
                 )}
@@ -111,9 +114,9 @@ function MachineSection({ machine, view, current, onCreate, onEnd }: SectionProp
           })}
         </ul>
       ) : (
-        <p className="py-1 pl-8.5 text-sm text-soft">Offline</p>
+        <p className="py-1 pl-8.5 text-sm text-soft">{t.offline}</p>
       )}
-      {online && view?.sessions?.length === 0 && <p className="py-1 pl-8.5 text-sm text-soft">No sessions</p>}
+      {online && view?.sessions?.length === 0 && <p className="py-1 pl-8.5 text-sm text-soft">{t.noSessions}</p>}
       {online && view?.problem && (
         <div className="pl-8.5">
           <Problem>{view.problem}</Problem>

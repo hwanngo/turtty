@@ -17,7 +17,8 @@ export interface Screen {
   size(): TermSize;
   /** Calls `done` once the bytes have been drawn. */
   write(bytes: Uint8Array, done: () => void): void;
-  reset(): void;
+  /** Empties the screen, after everything written before. */
+  reset(done: () => void): void;
   resize(size: TermSize): void;
 }
 
@@ -37,6 +38,7 @@ export class Attachment {
   private liveFrom = 0;
   private request = 0;
   private attached = false;
+  private resetting = false;
   private ackTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly session: string;
   private readonly screen: Screen;
@@ -60,7 +62,7 @@ export class Attachment {
 
   /** Whether output from before this attachment is still being drawn. */
   get replaying(): boolean {
-    return this.rendered < this.liveFrom;
+    return this.resetting || this.rendered < this.liveFrom;
   }
 
   message(message: ServiceMessage) {
@@ -74,8 +76,12 @@ export class Attachment {
       case "attached":
         if (message.request_id !== this.request) return;
         if (message.reset) {
-          this.screen.reset();
-          this.epoch = message.epoch;
+          const { epoch } = message;
+          this.epoch = epoch;
+          this.resetting = true;
+          this.screen.reset(() => {
+            if (epoch === this.epoch) this.resetting = false;
+          });
           this.received = this.rendered = message.offset;
         }
         this.acknowledged = message.offset;
@@ -83,6 +89,7 @@ export class Attachment {
         this.attached = true;
         if (this.viewer) this.screen.resize(message.size);
         this.set({ kind: "live" });
+        this.matchSize(message.size);
         break;
       case "resized":
         if (this.viewer) this.screen.resize(message.size);
@@ -159,6 +166,12 @@ export class Attachment {
       size: this.screen.size(),
       resume: this.epoch === null ? null : { epoch: this.epoch, offset: this.received },
     });
+  }
+
+  /** The window may have changed while the request was on its way. */
+  private matchSize(told: TermSize) {
+    const size = this.screen.size();
+    if (size.cols !== told.cols || size.rows !== told.rows) this.resized(size);
   }
 
   private end(state: AttachmentState) {
