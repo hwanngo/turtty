@@ -32,7 +32,7 @@ tailscale serve --bg 7681
 The hub listens on `127.0.0.1:7681` and also offers this machine's own sessions. Since nobody is watching a service start, it saves the link for creating the owner account in a private file:
 
 ```sh
-cat ~/.local/share/tmux-browser/setup-link
+cat ~/.local/share/turtty/setup-link
 ```
 
 ### Direct, with your own certificate
@@ -52,9 +52,9 @@ The image contains only the hub. Machines run the service themselves.
 
 ```sh
 just docker
-docker run -d --name tmux-browser -p 127.0.0.1:7681:7681 -v tmux-browser:/data \
-    -e TMUX_BROWSER_PUBLIC_URL=https://hub.example.com tmux-browser
-docker exec tmux-browser tmux-browser setup-code
+docker run -d --name turtty -p 127.0.0.1:7681:7681 -v turtty:/data \
+    -e TURTTY_PUBLIC_URL=https://hub.example.com turtty
+docker exec turtty turtty setup-code
 ```
 
 It speaks plain HTTP and expects a proxy that provides HTTPS and passes WebSockets through. `GET /healthz` reports whether it is up.
@@ -64,13 +64,13 @@ It speaks plain HTTP and expects a proxy that provides HTTPS and passes WebSocke
 In the web app choose **Add a machine**. On the machine, run the command it shows, then start the service:
 
 ```sh
-tmux-browser pair https://hub.example.com <code>
+turtty pair https://hub.example.com <code>
 just install-service agent
 ```
 
 Run the service as the user whose sessions you want to reach. It refuses to run as root, because every operator would then be root.
 
-A machine can be paired with several hubs. Each gets its own key in `~/.config/tmux-browser/hubs/`. Restart the service after pairing or unpairing. `tmux-browser status` shows what is configured.
+A machine can be paired with several hubs. Each gets its own key in `~/.config/turtty/hubs/`. Restart the service after pairing or unpairing. `turtty status` shows what is configured.
 
 On Linux, user services stop when you log out unless you run `loginctl enable-linger` once.
 
@@ -93,7 +93,7 @@ Upgrade the hub before the machines.
 
 ## Back up
 
-- **Direct:** `sqlite3 ~/.local/share/tmux-browser/hub.sqlite ".backup backup.sqlite"` is safe while the hub runs. Do not copy the file on its own.
+- **Direct:** `sqlite3 ~/.local/share/turtty/hub.sqlite ".backup backup.sqlite"` is safe while the hub runs. Do not copy the file on its own.
 - **Cloudflare:** D1 keeps a history you can restore with `wrangler d1 time-travel`.
 
 The database holds accounts, public keys and hashed secrets, but no terminal contents.
@@ -101,7 +101,7 @@ The database holds accounts, public keys and hashed secrets, but no terminal con
 ## If you lose your passkey
 
 - **Another device is still signed in:** use Settings → Add a device there.
-- **Direct:** run `tmux-browser setup-code` on the hub's machine, as the user running it.
+- **Direct:** run `turtty setup-code` on the hub's machine, as the user running it.
 - **Cloudflare:** choose a new code of at least 20 letters or digits, store it with `pnpm exec wrangler secret put SETUP_CODE`, and open `https://<your worker>/#/join/<code>`.
 
 Both add a passkey to the owner's account and sign out all of the owner's browsers. Afterwards, remove passkeys you do not recognise in the settings.
@@ -111,8 +111,8 @@ Both add a passkey to the owner's account and sign out all of the owner's browse
 | Symptom | Cause |
 | --- | --- |
 | "Passkey" button fails at once | The page is not at the exact address given as `--public-url` or `PUBLIC_URL` |
-| Machine stays offline | Look at the service's log. `authentication failed` means it was removed from the hub: `tmux-browser unpair <hub>`, then pair again |
-| `another tmux-browser process is already serving` | The service is already running |
+| Machine stays offline | Look at the service's log. `authentication failed` means it was removed from the hub: `turtty unpair <hub>`, then pair again |
+| `another turtty process is already serving` | The service is already running |
 | Session list is empty | The service runs as another user, or your tmux uses a custom socket: see [`socket_name`](compatibility.md#tmux) |
 
-Set `TMUX_BROWSER_LOG=debug` for more detail.
+Set `TURTTY_LOG=debug` for more detail.

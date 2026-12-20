@@ -6,13 +6,13 @@ use protocol::{
     BrowserMessage, ErrorCode, Frame, FrameKind, HubMessage, MachineMessage, Resume, Role, ServiceMessage,
     TermSize,
 };
-use tmux_browser::{
-    backend::{Backends, Preset, PresetKind, Tmux},
-    engine::{Connection, Engine, Inbound, Limits},
-};
 use tokio::{
     sync::mpsc,
     time::{Instant, timeout, timeout_at},
+};
+use turtty::{
+    backend::{Backends, Preset, PresetKind, Tmux},
+    engine::{Connection, Engine, Inbound, Limits},
 };
 
 const WAIT: Duration = Duration::from_secs(10);

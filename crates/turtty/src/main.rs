@@ -4,16 +4,16 @@ use clap::{Args, Parser, Subcommand};
 use hub_core::{Db, Method, Request};
 use hub_native::{Server, Sqlite, Tls};
 use serde::Deserialize;
-use tmux_browser::{
-    config::Config,
-    engine::{Engine, Limits},
-    identity::{Identities, Identity, NewKey},
-    transport,
-};
 use tokio::{
     signal::unix::{SignalKind, signal},
     sync::mpsc,
     task::JoinSet,
+};
+use turtty::{
+    config::Config,
+    engine::{Engine, Limits},
+    identity::{Identities, Identity, NewKey},
+    transport,
 };
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -22,8 +22,8 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
-    /// Where configuration and keys live [default: ~/.config/tmux-browser]
-    #[arg(long, global = true, env = "TMUX_BROWSER_CONFIG_DIR")]
+    /// Where configuration and keys live [default: ~/.config/turtty]
+    #[arg(long, global = true, env = "TURTTY_CONFIG_DIR")]
     config_dir: Option<PathBuf>,
     /// Run even as root, giving operators root access
     #[arg(long, global = true)]
@@ -44,8 +44,8 @@ enum Command {
     Unpair { hub: String },
     /// Print a one-time code that restores access to the hub on this machine
     SetupCode {
-        /// [default: ~/.local/share/tmux-browser]
-        #[arg(long, env = "TMUX_BROWSER_DATA_DIR")]
+        /// [default: ~/.local/share/turtty]
+        #[arg(long, env = "TURTTY_DATA_DIR")]
         data_dir: Option<PathBuf>,
     },
     /// Show paired hubs and check the configuration
@@ -55,29 +55,29 @@ enum Command {
 #[derive(Args)]
 struct Serve {
     /// The address people open, such as https://studio.tailnet.ts.net. Passkeys are bound to it
-    #[arg(long, env = "TMUX_BROWSER_PUBLIC_URL")]
+    #[arg(long, env = "TURTTY_PUBLIC_URL")]
     public_url: String,
-    #[arg(long, env = "TMUX_BROWSER_LISTEN", default_value = "127.0.0.1:7681")]
+    #[arg(long, env = "TURTTY_LISTEN", default_value = "127.0.0.1:7681")]
     listen: SocketAddr,
-    /// [default: ~/.local/share/tmux-browser]
-    #[arg(long, env = "TMUX_BROWSER_DATA_DIR")]
+    /// [default: ~/.local/share/turtty]
+    #[arg(long, env = "TURTTY_DATA_DIR")]
     data_dir: Option<PathBuf>,
-    #[arg(long, env = "TMUX_BROWSER_TLS_CERT", requires = "tls_key")]
+    #[arg(long, env = "TURTTY_TLS_CERT", requires = "tls_key")]
     tls_cert: Option<PathBuf>,
-    #[arg(long, env = "TMUX_BROWSER_TLS_KEY", requires = "tls_cert")]
+    #[arg(long, env = "TURTTY_TLS_KEY", requires = "tls_cert")]
     tls_key: Option<PathBuf>,
     /// Allow plain HTTP beyond loopback, because something in front provides HTTPS
-    #[arg(long, env = "TMUX_BROWSER_BEHIND_PROXY")]
+    #[arg(long, env = "TURTTY_BEHIND_PROXY")]
     behind_proxy: bool,
     /// Only run the hub; do not offer this machine's own sessions
-    #[arg(long, env = "TMUX_BROWSER_HUB_ONLY")]
+    #[arg(long, env = "TURTTY_HUB_ONLY")]
     hub_only: bool,
 }
 
 fn main() -> ExitCode {
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_env("TMUX_BROWSER_LOG").unwrap_or_else(|_| "info".into()),
+            tracing_subscriber::EnvFilter::try_from_env("TURTTY_LOG").unwrap_or_else(|_| "info".into()),
         )
         .with_writer(std::io::stderr)
         .init();
@@ -100,7 +100,7 @@ async fn run(cli: Cli) -> Result<(), Error> {
     }
     let config_dir = match cli.config_dir {
         Some(dir) => dir,
-        None => home()?.join(".config/tmux-browser"),
+        None => home()?.join(".config/turtty"),
     };
     let identities = Identities::new(&config_dir);
     let config_path = config_dir.join("config.toml");
@@ -128,7 +128,7 @@ fn home() -> Result<PathBuf, Error> {
 fn database(data_dir: Option<PathBuf>) -> Result<PathBuf, Error> {
     let dir = match data_dir {
         Some(dir) => dir,
-        None => home()?.join(".local/share/tmux-browser"),
+        None => home()?.join(".local/share/turtty"),
     };
     Ok(dir.join("hub.sqlite"))
 }
@@ -136,7 +136,7 @@ fn database(data_dir: Option<PathBuf>) -> Result<PathBuf, Error> {
 async fn agent(identities: &Identities, config: Config) -> Result<(), Error> {
     let paired = identities.all()?;
     if paired.is_empty() {
-        return Err("not paired with a hub yet; run `tmux-browser pair <hub> <code>`".into());
+        return Err("not paired with a hub yet; run `turtty pair <hub> <code>`".into());
     }
     let mut tasks = JoinSet::new();
     let mut locks = Vec::new();
@@ -250,14 +250,14 @@ fn announce_setup(origin: &str, code: &str, file: &std::path::Path) {
     let written = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(file);
     match written.and_then(|mut file| writeln!(file, "{link}")) {
         Ok(()) => tracing::info!(file = %file.display(), "wrote a link for creating the owner account"),
-        Err(error) => tracing::warn!(%error, "run `tmux-browser setup-code` to create the owner account"),
+        Err(error) => tracing::warn!(%error, "run `turtty setup-code` to create the owner account"),
     }
 }
 
 async fn setup_code(data_dir: Option<PathBuf>) -> Result<(), Error> {
     let path = database(data_dir)?;
     if !path.exists() {
-        return Err(format!("no hub database at {}; start `tmux-browser serve` first", path.display()).into());
+        return Err(format!("no hub database at {}; start `turtty serve` first", path.display()).into());
     }
     let (code, statement) = hub_core::new_setup_code(now());
     Sqlite::open(&path)?.execute(vec![statement]).await?;
@@ -282,7 +282,7 @@ fn parse_paired(body: &str) -> Result<Paired, Error> {
     }
     serde_json::from_str(body).map_err(|_| match serde_json::from_str::<Failure>(body) {
         Ok(failure) => failure.message.into(),
-        Err(_) => "the address does not belong to a tmux-browser hub".into(),
+        Err(_) => "the address does not belong to a turtty hub".into(),
     })
 }
 
@@ -317,7 +317,7 @@ fn normalize_hub(hub: &str) -> Result<String, Error> {
 async fn pair(identities: &Identities, hub: &str, code: &str) -> Result<(), Error> {
     let hub = normalize_hub(hub)?;
     if identities.get(&hub)?.is_some() {
-        return Err(format!("already paired with {hub}; run `tmux-browser unpair {hub}` first").into());
+        return Err(format!("already paired with {hub}; run `turtty unpair {hub}` first").into());
     }
     let key = NewKey::generate();
     let (url, request) = (format!("{hub}/api/pair"), pair_request(&key, code));
@@ -338,7 +338,7 @@ async fn pair(identities: &Identities, hub: &str, code: &str) -> Result<(), Erro
         return Err(format!("that hub calls itself {}; pair using that address", paired.hub).into());
     }
     identities.add(&key.into_identity(paired.hub, paired.machine_id))?;
-    println!("Paired with {hub}. Start `tmux-browser agent`, or restart the service if it is running.");
+    println!("Paired with {hub}. Start `turtty agent`, or restart the service if it is running.");
     Ok(())
 }
 

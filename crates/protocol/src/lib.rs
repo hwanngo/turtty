@@ -57,7 +57,7 @@ impl AuthContext<'_> {
         }
         Some(
             format!(
-                "tmux-browser machine auth v1\n{}\n{}\n{}\n{}\n{}",
+                "turtty machine auth v1\n{}\n{}\n{}\n{}\n{}",
                 self.hub, self.machine_id, self.version, self.hub_nonce, self.machine_nonce
             )
             .into_bytes(),

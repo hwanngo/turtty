@@ -1,4 +1,4 @@
-# tmux-browser
+# turtty
 
 Your tmux sessions, from any browser.
 
@@ -28,7 +28,7 @@ To try it on one machine:
 
 ```sh
 just build
-target/release/tmux-browser serve --public-url http://localhost:7681
+target/release/turtty serve --public-url http://localhost:7681
 ```
 
 Open the link it prints to create your account. For a real installation, follow the [setup guide](docs/setup.md).

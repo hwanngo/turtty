@@ -3209,35 +3209,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tmux-browser"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "clap",
- "conformance",
- "ed25519-dalek",
- "futures-util",
- "getrandom 0.4.4",
- "hub-core",
- "hub-native",
- "nix",
- "proptest",
- "protocol",
- "pty-process",
- "rustls",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-tungstenite 0.30.0",
- "toml",
- "tracing",
- "tracing-subscriber",
- "ureq",
-]
-
-[[package]]
 name = "tokio"
 version = "1.54.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3511,6 +3482,35 @@ dependencies = [
  "rustls-pki-types",
  "sha1 0.11.0",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "turtty"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "clap",
+ "conformance",
+ "ed25519-dalek",
+ "futures-util",
+ "getrandom 0.4.4",
+ "hub-core",
+ "hub-native",
+ "nix",
+ "proptest",
+ "protocol",
+ "pty-process",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "ureq",
 ]
 
 [[package]]

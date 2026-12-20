@@ -1,5 +1,5 @@
 [package]
-name = "tmux-browser"
+name = "turtty"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

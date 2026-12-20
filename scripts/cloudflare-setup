@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")/../crates/hub-worker"
 wrangler() { pnpm exec wrangler "$@"; }
 if ! grep -q '^database_id' wrangler.toml; then
-  wrangler d1 create tmux-browser
+  wrangler d1 create turtty
   printf 'Paste the database_id shown above: '
   read -r id
   case $id in *[!0-9a-f-]* | '') echo "that is not a database id" >&2; exit 1 ;; esac

@@ -21,11 +21,11 @@ pub enum IdentityError {
     Permissions(PathBuf),
     #[error("{0} is not a valid key file")]
     Corrupt(PathBuf),
-    #[error("already paired with {0}; run `tmux-browser unpair {0}` first")]
+    #[error("already paired with {0}; run `turtty unpair {0}` first")]
     AlreadyPaired(String),
     #[error("not paired with {0}")]
     NotPaired(String),
-    #[error("another tmux-browser process is already serving {0}")]
+    #[error("another turtty process is already serving {0}")]
     InUse(String),
 }
 

@@ -1,5 +1,5 @@
 {
-  "name": "tmux-browser-hub-worker",
+  "name": "turtty-hub-worker",
   "private": true,
   "license": "MIT",
   "packageManager": "pnpm@12.9.1",

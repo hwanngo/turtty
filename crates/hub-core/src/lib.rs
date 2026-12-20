@@ -73,7 +73,7 @@ impl<D: Db, L: Live> Hub<D, L> {
         if !scheme_ok || url.path() != "/" || url.query().is_some() || url.fragment().is_some() {
             return Err(ConfigError::PublicUrl);
         }
-        let webauthn = WebauthnBuilder::new(host, &url)?.rp_name("tmux-browser").build()?;
+        let webauthn = WebauthnBuilder::new(host, &url)?.rp_name("turtty").build()?;
         Ok(Self { db, live, origin: url.origin().ascii_serialization(), webauthn })
     }
 

@@ -68,15 +68,15 @@ export function AddMachine({ machines, onClose }: { machines: Machine[]; onClose
   return (
     <Dialog title="Add a machine" onClose={onClose}>
       <p className="text-sm">
-        Install <code>tmux-browser</code> on a Linux or macOS machine. It connects out to this hub, so the machine
+        Install <code>turtty</code> on a Linux or macOS machine. It connects out to this hub, so the machine
         needs no public address or open port.
       </p>
       {code ? (
         <>
           <p className="text-sm">Then run this there within 10 minutes:</p>
-          <CopyText label="Copy command" text={`tmux-browser pair ${location.origin} ${code.code}`} />
+          <CopyText label="Copy command" text={`turtty pair ${location.origin} ${code.code}`} />
           <p className="text-sm">Finally, start the service. The machine then appears in the list by itself.</p>
-          <CopyText label="Copy command" text="tmux-browser agent" />
+          <CopyText label="Copy command" text="turtty agent" />
           <p className="text-sm text-soft">
             Whoever runs the pairing command first connects their machine to your account, so keep it to yourself.
           </p>

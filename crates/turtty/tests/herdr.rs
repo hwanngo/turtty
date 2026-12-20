@@ -3,7 +3,7 @@
 use std::os::unix::fs::PermissionsExt;
 
 use protocol::Role;
-use tmux_browser::backend::{BackendError, Backends, Herdr, Preset, PresetKind, Tmux};
+use turtty::backend::{BackendError, Backends, Herdr, Preset, PresetKind, Tmux};
 
 const STAND_IN: &str = r#"#!/bin/sh
 state="$(dirname "$0")/running"; mkdir -p "$state"

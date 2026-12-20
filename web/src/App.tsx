@@ -121,7 +121,7 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
   const activeTab = tabs.find((tab) => keyOf(tab) === active);
   const title = activeTab ? nameOf(activeTab) : null;
   useEffect(() => {
-    document.title = title ? `${title} · tmux-browser` : "tmux-browser";
+    document.title = title ? `${title} · turtty` : "turtty";
   }, [title]);
   useKeyboardInset();
   usePaletteKey(useCallback(() => setSearching(true), []));

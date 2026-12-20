@@ -1,7 +1,7 @@
 # Architecture
 
 ```
-browser ──wss──▶ hub ◀──wss── tmux-browser service ──pty──▶ tmux / herdr
+browser ──wss──▶ hub ◀──wss── turtty service ──pty──▶ tmux / herdr
 ```
 
 | Crate | Contents |
@@ -10,7 +10,7 @@ browser ──wss──▶ hub ◀──wss── tmux-browser service ──pty
 | `hub-core` | Accounts, passkeys, machines, sharing and relay rules, without any I/O |
 | `hub-native` | The direct hub: axum, SQLite, embedded web app |
 | `hub-worker` | The Cloudflare hub: Worker, D1, one Durable Object per machine. A workspace of its own, built for wasm |
-| `tmux-browser` | The service and command line; `serve` includes the direct hub |
+| `turtty` | The service and command line; `serve` includes the direct hub |
 | `conformance` | One black-box test suite that both hubs must pass |
 
 `web/` holds the React app.

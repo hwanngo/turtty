@@ -9,7 +9,7 @@ function Card({ title, children }: { title: string; children: ReactNode }) {
       <main className="grid content-between gap-8 p-6 md:p-8">
         <div className="flex items-center gap-2.5">
           <img src="/icon.svg" alt="" className="size-7" />
-          <span className="font-semibold">tmux-browser</span>
+          <span className="font-semibold">turtty</span>
         </div>
         <div className="mx-auto grid w-full max-w-sm gap-5">
           <h1 className="text-3xl leading-tight font-semibold tracking-tight text-balance">{title}</h1>
@@ -53,7 +53,7 @@ export function SignIn({ setup, onDone }: { setup: boolean; onDone: () => void }
         <p className="text-sm text-soft">
           Open the setup link printed when the hub started. To get a new one, run this on the hub's machine:
         </p>
-        <code className="rounded-lg border border-line bg-panel px-3 py-2 text-sm">tmux-browser setup-code</code>
+        <code className="rounded-lg border border-line bg-panel px-3 py-2 text-sm">turtty setup-code</code>
         <p className="text-sm text-soft">On Cloudflare, use the setup code you chose when deploying.</p>
         <EnterCode />
       </Card>
@@ -141,7 +141,7 @@ export function Join({ code, state, onDone }: { code: string; state: HubState; o
       <Card title="This code connects a machine">
         <p className="text-sm text-soft">Run this on the machine you want to add:</p>
         <code className="rounded-lg border border-line bg-panel px-3 py-2 text-sm break-all">
-          tmux-browser pair {location.origin} {code}
+          turtty pair {location.origin} {code}
         </code>
       </Card>
     );

@@ -1,5 +1,5 @@
 //! Many terminals at once, one of them read by nobody. Run with
-//! `cargo test --release -p tmux-browser --test load -- --ignored --nocapture`.
+//! `cargo test --release -p turtty --test load -- --ignored --nocapture`.
 
 use std::{
     process::Command,
@@ -9,11 +9,11 @@ use std::{
 use protocol::{
     BrowserMessage, Frame, FrameKind, HubMessage, MachineMessage, Role, ServiceMessage, TermSize,
 };
-use tmux_browser::{
+use tokio::sync::mpsc;
+use turtty::{
     backend::{Backends, Preset, PresetKind, Tmux},
     engine::{Connection, Engine, Inbound, Limits},
 };
-use tokio::sync::mpsc;
 
 const TERMINALS: u32 = 30;
 const SECONDS: u64 = 20;

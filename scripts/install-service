@@ -1,18 +1,18 @@
 #!/bin/sh
-# Installs target/release/tmux-browser for the current user and runs it with the given arguments.
+# Installs target/release/turtty for the current user and runs it with the given arguments.
 set -eu
 [ $# -gt 0 ] || { echo "usage: install-service agent | serve --public-url <url> [...]" >&2; exit 2; }
 [ "$(id -u)" -ne 0 ] || { echo "run this as the user whose sessions you want to reach" >&2; exit 1; }
 cd "$(dirname "$0")/.."
-bin="$HOME/.local/bin/tmux-browser"
+bin="$HOME/.local/bin/turtty"
 mkdir -p "$HOME/.local/bin"
 # A rename replaces the file even while the old version is running.
-install -m 755 target/release/tmux-browser "$bin.new"
+install -m 755 target/release/turtty "$bin.new"
 mv -f "$bin.new" "$bin"
 
 case $(uname -s) in
 Darwin)
-  label=dev.tmux-browser
+  label=dev.turtty
   plist="$HOME/Library/LaunchAgents/$label.plist"
   escape() { printf %s "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
   mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
@@ -40,7 +40,7 @@ EOF
   <key>ThrottleInterval</key><integer>10</integer>
   <!-- tmux started by the service must outlive it. -->
   <key>AbandonProcessGroup</key><true/>
-  <key>StandardErrorPath</key><string>$(escape "$HOME/Library/Logs/tmux-browser.log")</string>
+  <key>StandardErrorPath</key><string>$(escape "$HOME/Library/Logs/turtty.log")</string>
 </dict>
 </plist>
 EOF
@@ -54,10 +54,10 @@ EOF
     [ "$tries" -lt 10 ] || { echo "launchd did not accept $plist" >&2; exit 1; }
     sleep 1
   done
-  echo "Running. Log: ~/Library/Logs/tmux-browser.log"
+  echo "Running. Log: ~/Library/Logs/turtty.log"
   ;;
 Linux)
-  unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/tmux-browser.service"
+  unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/turtty.service"
   quote() { printf '"%s"' "$(printf %s "$1" | sed 's/\\/\\\\/g; s/"/\\"/g; s/%/%%/g; s/\$/$$/g')"; }
   mkdir -p "$(dirname "$unit")"
   {
@@ -79,9 +79,9 @@ WantedBy=default.target
 EOF
   } >"$unit"
   systemctl --user daemon-reload
-  systemctl --user enable tmux-browser.service
-  systemctl --user restart tmux-browser.service
-  echo "Running. Log: journalctl --user -u tmux-browser"
+  systemctl --user enable turtty.service
+  systemctl --user restart turtty.service
+  echo "Running. Log: journalctl --user -u turtty"
   if [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" != yes ]; then
     echo "It stops when you log out. To keep it running: loginctl enable-linger"
   fi

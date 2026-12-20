@@ -127,7 +127,7 @@ impl<D: Db, L: Live> Hub<D, L> {
             return Err("authentication failed");
         }
         let version = protocol::negotiate(*min_version, *max_version)
-            .ok_or("this hub does not support the service's protocol version; update tmux-browser")?;
+            .ok_or("this hub does not support the service's protocol version; update turtty")?;
         let row: Option<Key> =
             one(&self.db, sql!("SELECT public_key FROM machines WHERE id = ?1", machine_id))
                 .await

@@ -76,7 +76,7 @@ jobs:
         working-directory: crates/hub-worker
       - run: pnpm lint && pnpm test && pnpm build && pnpm exec playwright install --with-deps chromium
         working-directory: web
-      - run: cargo build --locked -p tmux-browser
+      - run: cargo build --locked -p turtty
       - run: scripts/test-worker
       - run: pnpm exec playwright test
         working-directory: web
@@ -93,4 +93,4 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: docker build -t tmux-browser .
+      - run: docker build -t turtty .

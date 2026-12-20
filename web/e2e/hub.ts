@@ -4,7 +4,7 @@ import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { type BrowserContext, type Page, test as base, expect } from "@playwright/test";
 
-const binary = process.env.TMUX_BROWSER ?? resolve(import.meta.dirname, "../../target/debug/tmux-browser");
+const binary = process.env.TURTTY ?? resolve(import.meta.dirname, "../../target/debug/turtty");
 
 /** A hub with its own data and its own tmux server, away from yours. */
 export class TestHub {
@@ -30,7 +30,7 @@ export class TestHub {
     this.child = spawn(
       binary,
       ["serve", "--public-url", this.origin, "--listen", `127.0.0.1:${this.port}`, "--data-dir", join(this.dir, "data")],
-      { env: { ...this.env, TMUX_BROWSER_CONFIG_DIR: join(this.dir, "config") } },
+      { env: { ...this.env, TURTTY_CONFIG_DIR: join(this.dir, "config") } },
     );
     this.child.stderr?.on("data", (chunk) => (this.log += chunk));
     await expect
@@ -57,7 +57,7 @@ export class TestHub {
     const config = join(this.dir, "second");
     mkdirSync(config);
     writeFileSync(join(config, "config.toml"), `[tmux]\nprogram = "${this.tmuxProgram()}"\n`);
-    const env = { ...this.env, TMUX_BROWSER_CONFIG_DIR: config };
+    const env = { ...this.env, TURTTY_CONFIG_DIR: config };
     execFileSync(binary, pairCommand.split(" ").slice(1), { env, stdio: "pipe" });
     const agent = spawn(binary, ["agent"], { env, stdio: "ignore" });
     this.agents.push(agent);

@@ -22,7 +22,7 @@ export function Sidebar({ machines, views, current, problem, onAdd, onSearch, on
       <div className="flex h-14 shrink-0 items-center gap-1 pr-2 pl-3 md:h-12">
         <a href="#/" className="flex min-h-9 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-1.5 font-semibold">
           <img src="/icon.svg" alt="" className="size-6" />
-          <span className="truncate">tmux-browser</span>
+          <span className="truncate">turtty</span>
         </a>
         <IconButton label="Settings" icon="settings" onClick={() => go("#/settings")} />
       </div>

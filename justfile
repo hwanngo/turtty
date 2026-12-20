@@ -14,8 +14,8 @@ dev: setup
     #!/bin/sh
     set -eu
     mkdir -p web/dist
-    cargo build -p tmux-browser
-    target/debug/tmux-browser --config-dir target/dev/config serve \
+    cargo build -p turtty
+    target/debug/turtty --config-dir target/dev/config serve \
         --public-url http://localhost:5173 --data-dir target/dev/data &
     trap 'kill $!' EXIT
     cd web && pnpm dev --strictPort
@@ -31,8 +31,8 @@ web:
 
 # Build the release binary, with the web app inside
 build: setup web
-    cargo build --release --locked -p tmux-browser
-    @ls -lh target/release/tmux-browser
+    cargo build --release --locked -p turtty
+    @ls -lh target/release/turtty
 
 # Run the fast tests
 test:
@@ -41,7 +41,7 @@ test:
 
 # Run both hubs with real browsers and tmux (needs `just browsers` once)
 test-e2e: setup web
-    cargo build --locked -p tmux-browser
+    cargo build --locked -p turtty
     scripts/test-worker
     cd web && pnpm exec playwright test
 
@@ -74,7 +74,7 @@ uninstall-service:
     scripts/uninstall-service
 
 # Build the container image of the direct hub
-docker tag="tmux-browser:latest":
+docker tag="turtty:latest":
     docker build -t {{ tag }} .
 
 # Create the hub in your Cloudflare account (once; run `pnpm exec wrangler login` in crates/hub-worker first)

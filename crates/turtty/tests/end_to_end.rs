@@ -5,13 +5,13 @@ use std::{process::Command, time::Duration};
 use conformance::{Browser, Fault, Socket};
 use hub_native::Server;
 use protocol::{BrowserMessage, Frame, FrameKind, Resume, ServiceMessage, TermSize};
-use tmux_browser::{
+use tokio::{sync::mpsc, time::Instant};
+use turtty::{
     backend::{Backends, Preset, PresetKind, Tmux},
     engine::{Engine, Limits},
     identity::NewKey,
     transport,
 };
-use tokio::{sync::mpsc, time::Instant};
 
 struct Cleanup(String);
 
@@ -70,7 +70,7 @@ async fn a_browser_reaches_a_shell_and_resumes_after_losing_its_connection() {
     let mut browser = Browser::new(&origin);
     browser.register(&setup, "Owner", Fault::None).await.unwrap();
 
-    // Pair as `tmux-browser pair` does.
+    // Pair as `turtty pair` does.
     let key = NewKey::generate();
     let code = browser.code(serde_json::json!({ "kind": "pair" })).await;
     let body = serde_json::json!({

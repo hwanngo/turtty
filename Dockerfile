@@ -18,26 +18,26 @@ COPY --parents crates/*/Cargo.toml ./
 RUN rm -rf crates/hub-worker && for crate in crates/*; do \
         mkdir -p "$crate/src" && touch "$crate/src/lib.rs"; \
     done \
-    && echo 'fn main() {}' > crates/tmux-browser/src/main.rs \
-    && cargo build --release --locked -p tmux-browser
+    && echo 'fn main() {}' > crates/turtty/src/main.rs \
+    && cargo build --release --locked -p turtty
 COPY migrations migrations
 COPY crates crates
 COPY --from=web /web/dist web/dist
 # Cargo compares timestamps, and the copied files may be older than the empty ones.
 RUN rm -rf crates/hub-worker && find crates -name '*.rs' -exec touch {} + \
-    && cargo build --release --locked -p tmux-browser \
+    && cargo build --release --locked -p turtty \
     && mkdir /data
 
 FROM scratch
-COPY --from=build /src/target/release/tmux-browser /usr/local/bin/tmux-browser
+COPY --from=build /src/target/release/turtty /usr/local/bin/turtty
 COPY --from=build --chown=65532:65532 --chmod=700 /data /data
 USER 65532:65532
 VOLUME /data
 EXPOSE 7681
-ENV TMUX_BROWSER_LISTEN=0.0.0.0:7681 \
-    TMUX_BROWSER_DATA_DIR=/data \
-    TMUX_BROWSER_CONFIG_DIR=/data/config \
-    TMUX_BROWSER_BEHIND_PROXY=true \
-    TMUX_BROWSER_HUB_ONLY=true
-ENTRYPOINT ["/usr/local/bin/tmux-browser"]
+ENV TURTTY_LISTEN=0.0.0.0:7681 \
+    TURTTY_DATA_DIR=/data \
+    TURTTY_CONFIG_DIR=/data/config \
+    TURTTY_BEHIND_PROXY=true \
+    TURTTY_HUB_ONLY=true
+ENTRYPOINT ["/usr/local/bin/turtty"]
 CMD ["serve"]

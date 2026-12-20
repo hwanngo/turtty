@@ -72,9 +72,7 @@ impl<D: Db, L: Live> Hub<D, L> {
             }
             CodeKind::Invite => None,
             CodeKind::Pair => {
-                return Err(ApiError::Invalid(
-                    "that code pairs a machine; use it with `tmux-browser pair`".into(),
-                ));
+                return Err(ApiError::Invalid("that code pairs a machine; use it with `turtty pair`".into()));
             }
         };
         let (user_id, name, new_user) = match existing {

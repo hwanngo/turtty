@@ -1,4 +1,4 @@
-name = "tmux-browser"
+name = "turtty"
 main = "build/index.js"
 compatibility_date = "2026-12-01"
 workers_dev = true
@@ -29,7 +29,7 @@ new_sqlite_classes = ["Room"]
 
 [[d1_databases]]
 binding = "DB"
-database_name = "tmux-browser"
+database_name = "turtty"
 migrations_dir = "../../migrations"
 
 [observability]

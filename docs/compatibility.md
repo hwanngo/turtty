@@ -1,6 +1,6 @@
 # Configuration and compatibility
 
-The service reads `~/.config/tmux-browser/config.toml`. Without that file it uses your normal tmux server and offers one preset, **Shell**. Unknown settings are errors, so that a typo cannot leave a machine more open than you intended. Restart the service after a change; `tmux-browser status` checks the file.
+The service reads `~/.config/turtty/config.toml`. Without that file it uses your normal tmux server and offers one preset, **Shell**. Unknown settings are errors, so that a typo cannot leave a machine more open than you intended. Restart the service after a change; `turtty status` checks the file.
 
 ```toml
 # The most any browser may do on this machine, whatever the hub says: "viewer" or "operator".

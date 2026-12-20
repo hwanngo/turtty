@@ -17,7 +17,7 @@ pub enum OpenError {
     Sqlite(#[from] rusqlite::Error),
     #[error("could not prepare the data directory: {0}")]
     Io(#[from] std::io::Error),
-    #[error("this database was written by a newer version of tmux-browser; upgrade before opening it")]
+    #[error("this database was written by a newer version of turtty; upgrade before opening it")]
     TooNew,
 }
 

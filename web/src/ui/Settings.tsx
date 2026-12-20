@@ -34,7 +34,7 @@ export function Settings({ user, version, onSignedOut }: { user: User; version: 
       <Passkeys />
       {user.is_admin && <People me={user.id} />}
       <Activity />
-      <p className="text-sm text-soft">tmux-browser {version}</p>
+      <p className="text-sm text-soft">turtty {version}</p>
     </Page>
   );
 }

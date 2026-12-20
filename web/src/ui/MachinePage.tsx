@@ -139,7 +139,7 @@ function OwnerTools({ machine, onChanged }: { machine: Machine; onChanged: () =>
         >
           <p>Everyone is disconnected. Sessions on the machine keep running.</p>
           <p className="mt-2">
-            Run <code>tmux-browser unpair {location.origin}</code> there to delete its key too.
+            Run <code>turtty unpair {location.origin}</code> there to delete its key too.
           </p>
         </Confirm>
       )}
