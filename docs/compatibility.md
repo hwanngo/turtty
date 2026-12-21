@@ -35,7 +35,7 @@ Version 3.2 or later. Existing sessions appear in the web app, and new ones are 
 - **Mouse:** `set -g mouse on` lets you scroll and select panes. Hold Shift to select text in the browser instead, or Option on macOS.
 - **Clipboard:** text copied inside tmux reaches the browser with `set -g set-clipboard on`. The page asks before it touches your clipboard. Programs can never read it.
 - **Keyboard:** ⌘K on macOS, or Ctrl+Shift+K elsewhere, opens a search for sessions, machines and actions, also while you type in a terminal.
-- **Text size** and theme are in the settings and kept per browser. The terminal itself is always dark.
+- **Text size**, theme and language are in the settings and kept per browser. The terminal itself is always dark.
 - **Icons** from Nerd Fonts are included, so nothing has to be installed on the device you browse from.
 - **Scrollback** belongs to tmux. The browser keeps only what it received since the terminal was opened.
 
@@ -69,7 +69,18 @@ The sessions then behave like any other tmux session.
 
 Current versions of Chrome, Edge, Firefox and Safari. Passkey support requires Chrome or Edge 129, Firefox 120, or Safari 18.4. The automated tests run in Chromium only.
 
-On touch devices a row of keys adds Esc, Tab, Ctrl, arrows and Paste. Tap Ctrl, then a letter.
+On touch devices:
+
+- A row of keys adds Esc, Tab, Ctrl, arrows, Paste, Page Up and more. Swipe it sideways for the rest. Tap Ctrl, then a letter; hold an arrow to repeat it.
+- Swipe the terminal to scroll. This needs the mouse to be on in tmux, which recent versions do by themselves.
+- **Select text** shows the screen as plain text, to copy with the device's own selection.
+- Add the page to the home screen to use the whole display.
+
+## Languages
+
+The web app speaks English (en-US) and Vietnamese (vi-VN). It follows the browser until you choose one in the settings. Messages from tmux, herdr and the command line stay in English.
+
+To add a language, copy `web/src/i18n/en.tsx`, translate it, and register it in `LOCALES` (`web/src/prefs.ts`) and `dictionaries` (`web/src/i18n/index.ts`). The build fails while a text is missing. Error messages are matched by their English text; those without a translation appear in English.
 
 ## Limits
 

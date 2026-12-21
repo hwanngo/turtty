@@ -8,6 +8,7 @@ A small service on each Linux or macOS machine connects out to a hub you run you
 - **Survives bad networks.** Output is numbered byte by byte. After a short interruption the terminal continues exactly where it stopped.
 - **Your sessions stay tmux sessions.** Attach from a local terminal at the same time. Closing the browser, or stopping the service, leaves them running.
 - **Sharing.** Invite someone to one machine, to watch or to take control. Withdraw it and they are disconnected at once.
+- **Any device.** Phones, tablets and desktops, by touch or keyboard, in English and Vietnamese.
 - **Self-hosted.** Run the hub in your own Cloudflare account, or as a single binary on a private network such as Tailscale or ZeroTier.
 
 ## Choose a hub

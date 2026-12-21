@@ -169,7 +169,7 @@ export const api = {
   setRole: (machine: string, user: string, role: Role) =>
     verified(() => request("PATCH", `machines/${id(machine)}/members/${id(user)}`, { role })),
   removeMember: (machine: string, user: string) =>
-    request("DELETE", `machines/${id(machine)}/members/${id(user)}`),
+    verified(() => request("DELETE", `machines/${id(machine)}/members/${id(user)}`)),
   createCode: (body: { kind: "device" | "pair" | "invite"; machine_id?: string; role?: Role }) =>
     verified(() => request<NewCode>("POST", "codes", body)),
   inspect: (code: string) => request<CodeDetails>("POST", "invites/inspect", { code }),

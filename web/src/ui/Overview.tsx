@@ -65,8 +65,8 @@ function MachineGroup({ machine, view, onCreate }: { machine: Machine; view?: Ma
                   <span className="truncate font-semibold">{session.name}</span>
                   {session.backend !== "tmux" && <span className="ml-auto text-xs text-soft">{session.backend}</span>}
                 </span>
-                <span className="flex justify-between gap-2 text-sm text-soft">
-                  <span className="truncate">
+                <span className="flex flex-wrap justify-between gap-x-2 text-sm text-soft">
+                  <span>
                     {session.created_at ? t.started(<When at={session.created_at} />) : t.runningNow}
                   </span>
                   {session.attached > 0 && <span className="shrink-0">{t.attached(session.attached)}</span>}
@@ -75,7 +75,7 @@ function MachineGroup({ machine, view, onCreate }: { machine: Machine; view?: Ma
             </li>
           ))}
           {view.role === "operator" && view.presets.length > 0 && (
-            <li className="grid">
+            <li className="grid grid-cols-1">
               <button
                 type="button"
                 onClick={() => onCreate(machine)}
