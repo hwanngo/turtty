@@ -15,7 +15,7 @@ const sizes: Record<string, BrowserContextOptions> = {
 };
 
 /** Signs a second kind of device in with the owner's cookies. */
-async function open(page: Page, hub: TestHub, options: BrowserContextOptions) {
+async function openDevice(page: Page, hub: TestHub, options: BrowserContextOptions) {
   const browser = page.context().browser();
   if (!browser) throw new Error("no browser");
   const context = await browser.newContext(options);
@@ -68,7 +68,7 @@ for (const locale of ["en-US", "vi-VN"]) {
     await newSession(owner, "a-session-with-a-rather-long-name");
     await Promise.all(
       Object.entries(sizes).map(async ([name, options]) => {
-        const page = await open(owner, hub, { ...options, locale });
+        const page = await openDevice(owner, hub, { ...options, locale });
         const check = async (screen: string) => {
           await page.waitForTimeout(250);
           await page.screenshot({ path: `test-results/devices/${locale}/${name}-${screen}.png` });
@@ -95,6 +95,97 @@ for (const locale of ["en-US", "vi-VN"]) {
     );
   });
 }
+
+const crowded: Record<string, BrowserContextOptions> = {
+  "small phone": { ...touch, viewport: { width: 320, height: 568 } },
+  "phone, dark": { ...devices["Pixel 7"], colorScheme: "dark" },
+  "phone with its keyboard open": { ...touch, viewport: { width: 390, height: 420 } },
+  "phone on its side": { ...touch, viewport: { width: 844, height: 390 } },
+  "tablet upright, dark": { ...touch, viewport: { width: 820, height: 1180 }, colorScheme: "dark" },
+  tablet: { ...touch, viewport: { width: 1180, height: 820 } },
+  laptop: { viewport: { width: 1280, height: 720 } },
+  "laptop at 200%": { viewport: { width: 640, height: 360 } },
+  "laptop at 400%": { viewport: { width: 320, height: 256 } },
+  "wide monitor, dark": { viewport: { width: 1920, height: 1080 }, colorScheme: "dark" },
+};
+
+test("stays usable on every device with much to show", async ({ owner, hub }) => {
+  test.setTimeout(120_000);
+  await newSession(owner, "first");
+  for (let i = 1; i <= 24; i += 1) hub.tmux("new-session", "-d", "-s", `project-${i}-with-a-long-name-for-its-session`, "sh");
+  await owner.getByRole("button", { name: "Add a machine" }).click();
+  await owner.getByRole("button", { name: "Create a pairing code" }).click();
+  const remote = hub.startAgent(await owner.locator("dialog code").nth(1).innerText());
+  await expect(owner.getByRole("status")).toContainText("is connected", { timeout: 8_000 });
+  await owner.getByRole("button", { name: "Close", exact: true }).click();
+  remote.kill();
+  await expect(owner.getByRole("navigation").getByRole("img", { name: "Offline" })).toHaveCount(1);
+  const links = owner.getByRole("navigation").getByRole("link", { name: /project-/ });
+  await expect(links).toHaveCount(24);
+  const open = await links.evaluateAll((all) =>
+    all.slice(0, 10).map((link) => {
+      const [, , machine, session] = (link.getAttribute("href") ?? "").split("/").map(decodeURIComponent);
+      return { machine, session, href: link.getAttribute("href") };
+    }),
+  );
+
+  const inspect = async (name: string, options: BrowserContextOptions) => {
+    const page = await openDevice(owner, hub, options);
+    const check = async (screen: string) => {
+      await page.waitForTimeout(250);
+      await page.screenshot({ path: `test-results/devices/crowded/${name}-${screen}.png` });
+      expect.soft(await problems(page, options.hasTouch ?? false), `${name}, ${screen}`).toEqual([]);
+    };
+    await expect(page.getByRole("link", { name: /project-24/ }).first()).toBeAttached();
+    await check("start");
+    await page.getByRole("button", { name: "Go to" }).click();
+    await expect(page.getByRole("option").first()).toBeVisible();
+    await check("search");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Add a machine" }).click();
+    await page.getByRole("button", { name: "Create a pairing code" }).click();
+    await expect(page.locator("dialog code")).toHaveCount(3);
+    await check("add");
+    await page.keyboard.press("Escape");
+    await page.getByRole("navigation").getByRole("link", { name: /^Online/ }).first().click();
+    await page.getByRole("button", { name: "Share", exact: true }).click();
+    await page.getByText("Types, creates and ends sessions").click();
+    await check("share");
+    await page.keyboard.press("Escape");
+
+    await page.evaluate((tabs) => {
+      sessionStorage.setItem("tabs", JSON.stringify(tabs));
+      history.replaceState(null, "", tabs.at(-1)?.href);
+      location.reload();
+    }, open);
+    await expect(page.locator("main li")).toHaveCount(open.length);
+    await expect(terminal(page)).toHaveAttribute("data-state", "live");
+    // The other tabs connect when they are opened.
+    await expect(page.getByTestId("terminal")).toHaveCount(1);
+    await check("terminal");
+    const front = page.locator("main li a[aria-current=page]");
+    await expect.soft(front, `${name}, tab in front`).toBeInViewport({ ratio: 0.9 });
+    const size = page.viewportSize();
+    if (options.hasTouch && size) {
+      await page.setViewportSize({ width: size.height, height: size.width });
+      await check("turned");
+      await expect.soft(front, `${name}, tab in front, turned`).toBeInViewport({ ratio: 0.9 });
+      const gap = await terminal(page).evaluate((element) => {
+        const screen = element.querySelector(".xterm-screen")?.getBoundingClientRect();
+        const around = element.getBoundingClientRect();
+        return screen ? [around.right - screen.right, around.bottom - screen.bottom] : [-1, -1];
+      });
+      expect.soft(Math.min(...gap), `${name}, turned`).toBeGreaterThanOrEqual(0);
+      expect.soft(gap[0], `${name}, turned`).toBeLessThan(40);
+    }
+    await page.context().close();
+  };
+  const waiting = Object.entries(crowded);
+  const work = async () => {
+    for (let next = waiting.shift(); next; next = waiting.shift()) await inspect(...next);
+  };
+  await Promise.all([work(), work(), work()]);
+});
 
 test("signing in fits every device", async ({ hub, browser }) => {
   const link = await hub.setupLink();

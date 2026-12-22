@@ -39,6 +39,9 @@ interface Entry {
   pending: Map<number, Pending>;
 }
 
+/** Puts "build-2" before "build-10". */
+const byName = new Intl.Collator(undefined, { numeric: true });
+
 /** Follows which sessions exist on every machine, over one connection each. */
 export class Directory {
   private readonly entries = new Map<string, Entry>();
@@ -90,7 +93,8 @@ export class Directory {
     this.request(machine, { type: "list_sessions" }).then(
       (reply) => {
         if (reply.type !== "sessions") return;
-        const { sessions, presets } = reply;
+        const { presets } = reply;
+        const sessions = reply.sessions.toSorted((a, b) => byName.compare(a.name, b.name));
         this.update(machine, { sessions, presets, problem: null });
       },
       (error: Error) => this.update(machine, { problem: messageOf(error) }),

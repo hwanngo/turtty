@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, type HubState, type Machine, type User, api, messageOf, whenSignedOut } from "./api";
 import { useDirectory } from "./directory";
 import { useT } from "./i18n";
@@ -126,6 +126,7 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
   useEffect(() => {
     document.title = title ? `${title} · turtty` : "turtty";
   }, [title]);
+  const tabList = useRevealed(`${active} ${tabs.map(nameOf).join(" ")}`);
   useKeyboardInset();
   usePaletteKey(useCallback(() => setSearching(true), []));
 
@@ -199,7 +200,7 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
             className="hidden! wide:inline-flex!"
             onClick={() => setPrefs({ sidebar: !sidebar })}
           />
-          <ul className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
+          <ul ref={tabList} className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
             {tabs.map((tab) => {
               const key = keyOf(tab);
               const name = nameOf(tab);
@@ -207,16 +208,16 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
               return (
                 <li
                   key={key}
-                  className={`group flex shrink-0 items-center rounded-lg transition-colors ${key === active ? "bg-raised shadow-sm" : "text-soft hover:bg-hover hover:text-ink"}`}
+                  className={`group flex max-w-full shrink-0 items-center rounded-lg transition-colors ${key === active ? "bg-raised shadow-sm" : "text-soft hover:bg-hover hover:text-ink"}`}
                 >
                   <a
                     href={key}
                     aria-current={key === active ? "page" : undefined}
-                    className="flex h-11 max-w-60 items-center gap-2 rounded-lg pl-3 text-sm mouse:h-8.5"
+                    className="flex h-11 max-w-60 min-w-0 items-center gap-2 rounded-lg pl-3 text-sm mouse:h-8.5"
                     title={t.sessionOn(name, where ?? "")}
                   >
                     <span className="truncate font-medium">{name}</span>
-                    {machines.length > 1 && <span className="truncate text-soft">{where}</span>}
+                    {machines.length > 1 && <span className="hidden truncate text-soft wide:block">{where}</span>}
                     {ringing.has(key) && key !== active && (
                       <span className="size-2 shrink-0 rounded-full bg-warn" role="img" aria-label={t.bell} />
                     )}
@@ -236,15 +237,16 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
           {tabs.map((tab) => {
             const key = keyOf(tab);
             return (
-              <TerminalPane
-                key={key}
-                machine={tab.machine}
-                session={tab.session}
-                active={key === active}
-                onBell={() => setRinging((current) => new Set(current).add(key))}
-                onLeave={() => close(tab)}
-                refused={refused}
-              />
+              <OnceShown key={key} shown={key === active}>
+                <TerminalPane
+                  machine={tab.machine}
+                  session={tab.session}
+                  active={key === active}
+                  onBell={() => setRinging((current) => new Set(current).add(key))}
+                  onLeave={() => close(tab)}
+                  refused={refused}
+                />
+              </OnceShown>
             );
           })}
           {!active && (
@@ -298,6 +300,28 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
       )}
     </div>
   );
+}
+
+/** Keeps the tab in front in view when there are more than fit, also as names load and windows turn. */
+function useRevealed(contents: string) {
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    const reveal = () =>
+      list.current
+        ?.querySelector("[aria-current=page]")
+        ?.parentElement?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    reveal();
+    addEventListener("resize", reveal);
+    return () => removeEventListener("resize", reveal);
+  }, [contents]);
+  return list;
+}
+
+/** Nothing until it is first shown: every terminal needs a connection, and a machine allows only so many. */
+function OnceShown({ shown, children }: { shown: boolean; children: ReactNode }) {
+  const [seen, setSeen] = useState(shown);
+  if (shown && !seen) setSeen(true);
+  return seen || shown ? children : null;
 }
 
 const STORAGE = "tabs";

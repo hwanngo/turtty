@@ -62,7 +62,7 @@ function MachineGroup({ machine, view, onCreate }: { machine: Machine; view?: Ma
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <Icon name="terminal" className="size-4 text-accent" />
-                  <span className="truncate font-semibold">{session.name}</span>
+                  <span className="line-clamp-2 font-semibold wrap-anywhere">{session.name}</span>
                   {session.backend !== "tmux" && <span className="ml-auto text-xs text-soft">{session.backend}</span>}
                 </span>
                 <span className="flex flex-wrap justify-between gap-x-2 text-sm text-soft">

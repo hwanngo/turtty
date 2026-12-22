@@ -94,6 +94,7 @@ function MachineSection({ machine, view, current, onCreate, onEnd }: SectionProp
               <li key={session.id} className="group relative flex items-center">
                 <a
                   href={target}
+                  title={session.name}
                   className={`${item} text-soft hover:text-ink aria-[current=page]:font-medium ${operator ? "pr-11" : ""}`}
                   aria-current={current === target ? "page" : undefined}
                 >

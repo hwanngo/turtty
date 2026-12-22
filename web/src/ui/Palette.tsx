@@ -100,8 +100,10 @@ export function Palette({ commands, onClose }: { commands: Command[]; onClose: (
             className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg px-3 text-sm aria-selected:bg-hover"
           >
             <Icon name={command.icon} className="size-4 text-soft" />
-            <span className="truncate font-medium">{command.name}</span>
-            {command.detail && <span className="ml-auto truncate text-soft">{command.detail}</span>}
+            <span className="flex min-w-0 flex-1 flex-col py-1.5 wide:flex-row wide:gap-3">
+              <span className="truncate font-medium">{command.name}</span>
+              {command.detail && <span className="truncate text-soft wide:ml-auto">{command.detail}</span>}
+            </span>
           </li>
         ))}
       </ul>
