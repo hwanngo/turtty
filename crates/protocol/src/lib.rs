@@ -27,7 +27,8 @@ pub mod close {
     pub const REPLACED: u16 = 4002;
     /// The peer sent something the protocol does not allow.
     pub const PROTOCOL: u16 = 4003;
-    /// The browser fell too far behind; reconnect and resume by offset.
+    /// The browser fell too far behind, sent faster than the machine reads, or has too many
+    /// connections; reconnect and resume by offset.
     pub const TOO_SLOW: u16 = 4008;
 }
 

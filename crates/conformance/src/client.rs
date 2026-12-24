@@ -187,6 +187,39 @@ impl Socket {
         }
     }
 
+    /// Whatever arrives until nothing has for a while.
+    pub async fn messages_until_quiet(&mut self) -> Vec<ServiceMessage> {
+        let mut messages = Vec::new();
+        while let Ok(text) = tokio::time::timeout(Duration::from_secs(1), self.next_text()).await {
+            messages.push(serde_json::from_str(&text).unwrap());
+        }
+        messages
+    }
+
+    /// Sends `text` until the hub closes the socket. Returns the code, or `None` if it was lost
+    /// because the hub stopped reading.
+    pub async fn flood(&mut self, text: &str) -> Option<u16> {
+        let (mut sink, mut stream) = (&mut self.stream).split();
+        let send = async {
+            while sink.send(Message::text(text)).await.is_ok() {}
+            std::future::pending::<()>().await;
+        };
+        let closed = async {
+            loop {
+                match stream.next().await {
+                    Some(Ok(Message::Close(frame))) => return frame.map(|frame| frame.code.into()),
+                    Some(Ok(_)) => {}
+                    Some(Err(_)) | None => return None,
+                }
+            }
+        };
+        tokio::select! {
+            () = send => unreachable!(),
+            code = closed => code,
+            () = tokio::time::sleep(6 * WAIT) => panic!("the hub accepted everything"),
+        }
+    }
+
     pub async fn text(&mut self, text: &str) {
         self.stream.send(Message::text(text)).await.unwrap();
     }
@@ -249,14 +282,26 @@ impl Machine {
     }
 
     pub async fn connect(&self) -> Result<Socket, String> {
+        let mut socket = self.answer(self.challenge().await?).await;
+        match serde_json::from_str(&socket.next_text().await).unwrap() {
+            HubMessage::Welcome { .. } => Ok(socket),
+            HubMessage::Refused { reason } => Err(reason),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    /// Connects and returns the nonce to sign. Needs no key, so anyone can do it.
+    pub async fn challenge(&self) -> Result<(Socket, String), String> {
         let mut socket = Socket::open(&self.base, &format!("/ws/agent/{}", self.id), &[])
             .await
             .map_err(|s| s.to_string())?;
-        let HubMessage::Challenge { nonce: hub_nonce } =
-            serde_json::from_str(&socket.next_text().await).unwrap()
-        else {
-            panic!("expected a challenge")
-        };
+        match serde_json::from_str(&socket.next_text().await).unwrap() {
+            HubMessage::Challenge { nonce } => Ok((socket, nonce)),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    pub async fn answer(&self, (mut socket, hub_nonce): (Socket, String)) -> Socket {
         let nonce = B64.encode(random::<32>());
         let context = AuthContext {
             hub: &self.signs_for,
@@ -276,10 +321,6 @@ impl Machine {
                 service_version: "test".into(),
             })
             .await;
-        match serde_json::from_str(&socket.next_text().await).unwrap() {
-            HubMessage::Welcome { .. } => Ok(socket),
-            HubMessage::Refused { reason } => Err(reason),
-            other => panic!("unexpected {other:?}"),
-        }
+        socket
     }
 }

@@ -25,6 +25,8 @@ pub async fn run(origin: &str, setup_code: &str) {
     sharing(origin, &owner, &machine).await;
     let owner = additional_passkeys(origin, owner).await;
     replacement(&owner, &machine).await;
+    handshakes(&owner, &machine).await;
+    crowding(origin, &owner, &machine).await;
     removal(&owner, &machine).await;
     headers(origin).await;
     guessing(origin).await;
@@ -297,6 +299,67 @@ async fn replacement(owner: &Browser, machine: &Machine) {
     assert_eq!(owner.get("machines").await.1[0]["online"], json!(true));
 }
 
+async fn handshakes(owner: &Browser, machine: &Machine) {
+    let genuine = machine.challenge().await.unwrap();
+    let mut strangers = Vec::new();
+    for _ in 0..9 {
+        strangers.push(machine.challenge().await.unwrap());
+    }
+    let mut service = machine.answer(genuine).await;
+    assert!(service.next_text().await.contains("welcome"), "strangers pushed out the machine");
+    drop((service, strangers));
+
+    // A machine that vanishes while its answer is checked must not stay online.
+    let mut browser = owner.socket(&format!("/ws/machines/{}", machine.id)).await.unwrap();
+    for _ in 0..10 {
+        drop(machine.answer(machine.challenge().await.unwrap()).await);
+    }
+    let last = browser.messages_until_quiet().await.pop();
+    let offline = ServiceMessage::MachineStatus { online: false, role: Role::Operator };
+    assert_eq!(last, Some(offline));
+    assert_eq!(owner.get("machines").await.1[0]["online"], json!(false));
+}
+
+/// One viewer must not be able to take a shared machine away from the others.
+async fn crowding(origin: &str, owner: &Browser, machine: &Machine) {
+    let path = format!("/ws/machines/{}", machine.id);
+    let code = owner.code(json!({ "kind": "invite", "machine_id": machine.id, "role": "viewer" })).await;
+    let mut viewer = Browser::new(origin);
+    viewer.register(&code, "Crowd", Fault::None).await.unwrap();
+    let mut service = machine.connect().await.unwrap();
+
+    let mut sockets = Vec::new();
+    for _ in 0..32 {
+        let mut socket = viewer.socket(&path).await.unwrap();
+        socket.message().await;
+        sockets.push(socket);
+    }
+    match viewer.socket(&path).await {
+        Ok(mut socket) => assert_eq!(socket.closed().await, close::TOO_SLOW),
+        Err(status) => assert_eq!(status, 429),
+    }
+    let mut browser = owner.socket(&path).await.expect("there is still a place for the owner");
+    let online = ServiceMessage::MachineStatus { online: true, role: Role::Operator };
+    assert_eq!(browser.message().await, online);
+
+    // The machine reads nothing meanwhile.
+    let long = BrowserMessage::Attach {
+        request_id: 1,
+        session: "x".repeat(3900),
+        size: protocol::TermSize { cols: 80, rows: 24 },
+        resume: None,
+    };
+    let code = sockets[0].flood(&long.encode()).await;
+    assert!(matches!(code, None | Some(close::TOO_SLOW)), "{code:?}");
+    let ask = BrowserMessage::ListSessions { request_id: 99 };
+    browser.send(&ask).await;
+    while service.request().await.2 != ask {}
+
+    let too_long = format!(r#"{{"type":"detach","x":"{}"}}"#, "x".repeat(5000));
+    sockets[1].text(&too_long).await;
+    assert_eq!(sockets[1].closed().await, close::PROTOCOL);
+}
+
 async fn removal(owner: &Browser, machine: &Machine) {
     let mut service = machine.connect().await.unwrap();
     let mut browser = owner.socket(&format!("/ws/machines/{}", machine.id)).await.unwrap();
@@ -339,6 +402,13 @@ async fn guessing(origin: &str) {
         statuses.push(browser.post("register/start", json!({ "code": "GUESS", "name": "x" })).await.0);
     }
     assert_eq!(statuses.last(), Some(&429), "{statuses:?}");
+
+    // Challenges are free to ask for, so their number is limited as well.
+    let mut statuses = Vec::new();
+    for _ in 0..70 {
+        statuses.push(browser.post("login/start", json!({})).await.0);
+    }
+    assert_eq!((statuses[0], statuses.last()), (200, Some(&429)), "{statuses:?}");
 }
 
 /// Hubs relay these between a machine and a browser; exposed for the load test.

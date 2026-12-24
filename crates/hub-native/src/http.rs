@@ -22,7 +22,7 @@ use tokio::sync::watch;
 
 use crate::{
     Rooms, Sqlite,
-    rooms::{Outbox, Peer, size},
+    rooms::{Outbox, Peer},
 };
 
 pub type App = Arc<Hub<Sqlite, Rooms>>;
@@ -151,7 +151,9 @@ async fn browser_socket(
     let request = request(hub_core::Method::Get, uri.path(), &headers, client, Vec::new());
     match hub.authorize_socket(&request, &machine_id).await {
         Ok(grant) => {
-            upgrade.max_message_size(relay::MAX_TEXT).on_upgrade(move |socket| browser(hub, grant, socket))
+            // Room for the largest input frame; text has a lower limit.
+            let largest = protocol::HEADER_LEN + protocol::MAX_PAYLOAD;
+            upgrade.max_message_size(largest).on_upgrade(move |socket| browser(hub, grant, socket))
         }
         Err(error) => respond(error.into()),
     }
@@ -199,8 +201,8 @@ async fn next(socket: &mut WebSocket, outbox: &mut Outbox) -> Next {
                 Some(Ok(Message::Close(_)) | Err(_)) | None => return Next::Ended,
                 Some(Ok(message)) => return Next::Received(message),
             },
-            Some(message) = outbox.messages.recv() => {
-                let bytes = size(&message);
+            Some(queued) = outbox.messages.recv() => {
+                let (message, written) = queued.take();
                 let mut close = outbox.close.clone();
                 // A peer that stops reading must not hold this task beyond its close order.
                 tokio::select! {
@@ -208,7 +210,7 @@ async fn next(socket: &mut WebSocket, outbox: &mut Outbox) -> Next {
                     _ = closed(&mut close) => return Next::Ended,
                     () = &mut silence => return Next::Ended,
                 }
-                outbox.sent(bytes);
+                written();
             }
             () = &mut silence => return Next::Ended,
         }
@@ -222,7 +224,7 @@ async fn end(socket: &mut WebSocket, code: u16) {
 
 async fn browser(hub: App, grant: Grant, mut socket: WebSocket) {
     let rooms = hub.live.clone();
-    let (peer, mut outbox) = Peer::browser();
+    let (peer, mut outbox) = Peer::new();
     let Some(channel) = rooms.browser_joined(grant.clone(), peer.clone()) else {
         return end(&mut socket, close::TOO_SLOW).await;
     };
@@ -234,9 +236,9 @@ async fn browser(hub: App, grant: Grant, mut socket: WebSocket) {
             _ => continue,
         };
         let delivered = match outcome {
-            relay::FromBrowser::Text(text) => rooms.to_machine(&grant.machine_id, Message::Text(text.into())),
+            relay::FromBrowser::Text(text) => rooms.to_machine(&grant, &peer, Message::Text(text.into())),
             relay::FromBrowser::Binary(bytes) => {
-                rooms.to_machine(&grant.machine_id, Message::Binary(bytes.into()))
+                rooms.to_machine(&grant, &peer, Message::Binary(bytes.into()))
             }
             relay::FromBrowser::Reply(reply) => {
                 peer.send(Message::Text(relay::encode(&reply).into()));
@@ -289,7 +291,7 @@ async fn machine(hub: App, machine_id: String, mut socket: WebSocket) {
             return end(&mut socket, close::PROTOCOL).await;
         }
     };
-    let (peer, mut outbox) = Peer::machine();
+    let (peer, mut outbox) = Peer::new();
     peer.send(Message::Text(relay::encode(&HubMessage::Welcome { version }).into()));
     let rooms = hub.live.clone();
     let generation = rooms.machine_joined(&machine_id, peer);

@@ -4,7 +4,7 @@ use serde_json::json;
 
 use crate::{
     ApiError, Db, DbError, Hub, Live, Request, Response, Statement,
-    api::ApiResult,
+    api::{ApiResult, client_key},
     db::one,
     role_name,
     session::Session,
@@ -14,6 +14,9 @@ use crate::{
 
 /// No 0/O or 1/I/L, so codes survive being read aloud or typed on a phone.
 const ALPHABET: &[u8; 32] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789@";
+
+/// Generous, because behind a proxy everyone may share one allowance.
+const SIGN_INS_PER_MINUTE: i64 = 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -62,6 +65,16 @@ impl Code {
     pub fn consume(&self, now: i64) -> Statement {
         sql!("UPDATE codes SET consumed_at = ?1 WHERE id = ?2 AND consumed_at IS NULL", now, &self.id)
     }
+}
+
+/// Voids the unused codes a stolen browser could have left behind to return with.
+pub(crate) fn void_access_codes(user_id: &str, now: i64) -> Statement {
+    sql!(
+        "UPDATE codes SET consumed_at = ?1
+         WHERE user_id = ?2 AND kind IN ('device', 'pair') AND consumed_at IS NULL",
+        now,
+        user_id
+    )
 }
 
 /// 130 bits in groups of five letters.
@@ -139,7 +152,7 @@ impl<D: Db, L: Live> Hub<D, L> {
             &self.db,
             sql!(
                 "SELECT count FROM attempts WHERE key = ?1 AND window_start > ?2",
-                &req.client,
+                client_key(&req.client),
                 req.now - 60
             ),
         )
@@ -154,12 +167,30 @@ impl<D: Db, L: Live> Hub<D, L> {
                 sql!(
                     "INSERT INTO attempts (key, window_start, count) VALUES (?1, ?2, 1)
                      ON CONFLICT (key) DO UPDATE SET count = count + 1",
-                    &req.client,
+                    client_key(&req.client),
                     req.now
                 ),
             ])
             .await
             .map(drop)
+    }
+
+    /// Counts a sign-in against the client. Once over the limit, nothing more is written.
+    pub(crate) async fn limit_sign_ins(&self, req: &Request) -> Result<(), ApiError> {
+        let changed = self
+            .db
+            .execute(vec![
+                sql!("DELETE FROM attempts WHERE window_start <= ?1", req.now - 60),
+                sql!(
+                    "INSERT INTO attempts (key, window_start, count) VALUES (?1, ?2, 1)
+                     ON CONFLICT (key) DO UPDATE SET count = count + 1 WHERE count < ?3",
+                    format!("sign-in {}", client_key(&req.client)),
+                    req.now,
+                    SIGN_INS_PER_MINUTE
+                ),
+            ])
+            .await?;
+        if changed.last() == Some(&true) { Ok(()) } else { Err(ApiError::RateLimited) }
     }
 
     pub(crate) async fn code_create(&self, req: &Request, session: &Session) -> ApiResult {
@@ -187,22 +218,29 @@ impl<D: Db, L: Live> Hub<D, L> {
         };
         let code = new_code();
         let expires_at = req.now + body.kind.lifetime();
-        self.db
+        // The session may have been ended, and its codes voided, since this request was let in.
+        let changed = self
+            .db
             .execute(vec![
                 sql!("DELETE FROM codes WHERE expires_at <= ?1", req.now),
                 sql!(
                     "INSERT INTO codes (id, kind, user_id, machine_id, role, created_at, expires_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
+                     WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ?8)",
                     hash(&code),
                     body.kind.name(),
                     &session.user_id,
                     machine_id.as_ref(),
                     role.map(role_name),
                     req.now,
-                    expires_at
+                    expires_at,
+                    &session.id
                 ),
             ])
             .await?;
+        if changed.last() != Some(&true) {
+            return Err(ApiError::Unauthenticated);
+        }
         self.record(req.now, Some(&session.user_id), machine_id.as_deref(), "create_code", body.kind.name())
             .await;
         Ok(Response::json(&json!({ "code": code, "expires_at": expires_at })))

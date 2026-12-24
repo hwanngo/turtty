@@ -99,6 +99,10 @@ async fn asset(req: Request, env: &Env, path: &str) -> Result<Response> {
     Ok(response.with_headers(headers))
 }
 
+fn client(req: &Request) -> Result<String> {
+    Ok(req.headers().get("cf-connecting-ip")?.unwrap_or_default())
+}
+
 fn hub_request(req: &Request, path: &str, body: Vec<u8>) -> Result<Option<hub_core::Request>> {
     let method = match req.method() {
         Method::Get => hub_core::Method::Get,
@@ -114,7 +118,7 @@ fn hub_request(req: &Request, path: &str, body: Vec<u8>) -> Result<Option<hub_co
         origin: headers.get("origin")?,
         cookie: headers.get("cookie")?,
         body,
-        client: headers.get("cf-connecting-ip")?.unwrap_or_default(),
+        client: client(req)?,
         now: now(),
     }))
 }
@@ -189,5 +193,5 @@ async fn machine_socket(req: &Request, hub: &App, machine_id: &str) -> Result<Re
     if !hub.has_machine(machine_id).await.unwrap_or(false) {
         return Response::error("unknown machine", 404);
     }
-    hub.live.connect_machine(machine_id, hub.origin()).await
+    hub.live.connect_machine(machine_id, hub.origin(), &hub_core::client_key(&client(req)?)).await
 }

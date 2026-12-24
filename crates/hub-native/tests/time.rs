@@ -19,15 +19,37 @@ struct Client {
 }
 
 impl Client {
-    async fn owner() -> (Self, Passkey) {
+    fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let db = Sqlite::open(&dir.path().join("hub.sqlite")).unwrap();
-        let (code, statement) = hub_core::new_setup_code(START);
-        db.execute(vec![statement]).await.unwrap();
         let hub = Hub::new(db, Rooms::default(), ORIGIN).unwrap();
-        let mut client = Self { hub, cookies: Vec::new(), now: START, _dir: dir };
+        Self { hub, cookies: Vec::new(), now: START, _dir: dir }
+    }
+
+    async fn owner() -> (Self, Passkey) {
+        let mut client = Self::new();
+        let code = client.setup_code().await;
         let passkey = client.register(&code).await.unwrap();
         (client, passkey)
+    }
+
+    async fn setup_code(&self) -> String {
+        let (code, statement) = hub_core::new_setup_code(self.now);
+        self.hub.db.execute(vec![statement]).await.unwrap();
+        code
+    }
+
+    /// Whether a code of any kind can still be used.
+    async fn is_valid(&mut self, code: &str) -> bool {
+        self.call(Method::Post, "invites/inspect", json!({ "code": code })).await.0 == 200
+    }
+
+    async fn add_machine(&self) {
+        let insert = sql!(
+            "INSERT INTO machines (id, owner_id, name, hostname, os_user, public_key, created_at)
+             SELECT 'm', id, 'm', 'm', 'me', 'k', 0 FROM users"
+        );
+        self.hub.db.execute(vec![insert]).await.unwrap();
     }
 
     async fn call(&mut self, method: Method, path: &str, body: Value) -> (u16, Value) {
@@ -132,13 +154,7 @@ async fn codes_and_ceremonies_expire() {
 #[tokio::test]
 async fn an_open_connection_loses_access_at_its_next_check() {
     let (mut client, _) = Client::owner().await;
-    let user = client.hub.db.query(sql!("SELECT id FROM users")).await.unwrap()[0]["id"].clone();
-    let insert = sql!(
-        "INSERT INTO machines (id, owner_id, name, hostname, os_user, public_key, created_at)
-         VALUES ('m', ?1, 'm', 'm', 'me', 'k', 0)",
-        user.as_str()
-    );
-    client.hub.db.execute(vec![insert]).await.unwrap();
+    client.add_machine().await;
     let cookie = format!("{}={}", client.cookies[0].0, client.cookies[0].1);
     let cookies = client.cookies.iter().fold(cookie, |all, (name, value)| format!("{all}; {name}={value}"));
     let request = Request {
@@ -166,4 +182,103 @@ async fn an_open_connection_loses_access_at_its_next_check() {
     client.now = now;
     assert_eq!(client.call(Method::Post, "logout", json!({})).await.0, 200);
     assert!(client.hub.recheck(&grant, now).await.is_none());
+}
+
+#[tokio::test]
+async fn setting_up_uses_up_every_setup_code() {
+    let mut client = Client::new();
+    let (first, second) = (client.setup_code().await, client.setup_code().await);
+    assert!(client.is_valid(&first).await && client.is_valid(&second).await);
+    client.register(&second).await.unwrap();
+    assert!(!client.is_valid(&first).await);
+}
+
+#[tokio::test]
+async fn nothing_issued_before_a_recovery_works_after_it() {
+    let (mut client, _) = Client::owner().await;
+    let mut issued = Vec::new();
+    for kind in ["device", "pair", "invite"] {
+        issued.push(client.code(kind).await.1);
+    }
+    let recovery = client.setup_code().await;
+    issued.push(client.setup_code().await);
+    let stolen = std::mem::take(&mut client.cookies);
+
+    client.register(&recovery).await.unwrap();
+    for code in &issued {
+        assert!(!client.is_valid(code).await);
+    }
+    assert_eq!(client.status().await, 200);
+    client.cookies = stolen;
+    assert_eq!(client.status().await, 401);
+}
+
+#[tokio::test]
+async fn signing_out_everywhere_or_removing_a_passkey_voids_codes_for_devices() {
+    let (mut client, passkey) = Client::owner().await;
+    let mut issued = Vec::new();
+    for kind in ["device", "pair", "invite"] {
+        issued.push(client.code(kind).await.1);
+    }
+    assert_eq!(client.call(Method::Post, "logout/all", json!({})).await.0, 200);
+    for (code, valid) in issued.iter().zip([false, false, true]) {
+        assert_eq!(client.is_valid(code).await, valid);
+    }
+
+    assert_eq!(client.login_after(&passkey, 1).await, 200);
+    let (_, account) = client.call(Method::Get, "account", Value::Null).await;
+    let first = account["passkeys"][0]["id"].as_str().unwrap().to_owned();
+    let (_, device) = client.code("device").await;
+    client.cookies.clear();
+    client.register(&device).await.unwrap();
+    let (_, device) = client.code("device").await;
+    assert_eq!(client.call(Method::Delete, &format!("passkeys/{first}"), Value::Null).await.0, 200);
+    assert!(!client.is_valid(&device).await);
+}
+
+#[tokio::test]
+async fn removing_someone_needs_a_recent_passkey_check_but_leaving_does_not() {
+    let (mut client, passkey) = Client::owner().await;
+    client.add_machine().await;
+    let invite = json!({ "kind": "invite", "machine_id": "m", "role": "viewer" });
+    let (_, first) = client.call(Method::Post, "codes", invite.clone()).await;
+    let (_, second) = client.call(Method::Post, "codes", invite).await;
+    let owner = std::mem::take(&mut client.cookies);
+    let (_, options) =
+        client.call(Method::Post, "register/start", json!({ "code": first["code"], "name": "Guest" })).await;
+    let (_, credential) = Passkey::create(&options, ORIGIN, Fault::None);
+    assert_eq!(
+        client.call(Method::Post, "register/finish", json!({ "credential": credential })).await.0,
+        200
+    );
+    let guest = std::mem::replace(&mut client.cookies, owner);
+    let (_, members) = client.call(Method::Get, "machines/m/members", Value::Null).await;
+    let path = format!("machines/m/members/{}", members[0]["id"].as_str().unwrap());
+
+    client.now += 6 * MINUTE;
+    let owner = std::mem::replace(&mut client.cookies, guest);
+    assert_eq!(client.call(Method::Delete, &path, Value::Null).await.0, 200, "a member may leave");
+    let again = json!({ "code": second["code"] });
+    assert_eq!(client.call(Method::Post, "invites/accept", again).await.0, 200);
+
+    client.cookies = owner;
+    let (status, body) = client.call(Method::Delete, &path, Value::Null).await;
+    assert_eq!((status, body["error"].as_str()), (403, Some("verification_required")));
+    assert_eq!(client.login_after(&passkey, 5).await, 200);
+    assert_eq!(client.call(Method::Delete, &path, Value::Null).await.0, 200);
+}
+
+#[tokio::test]
+async fn asking_for_sign_in_challenges_is_limited() {
+    let (mut client, passkey) = Client::owner().await;
+    for _ in 0..60 {
+        assert_eq!(client.call(Method::Post, "login/start", json!({})).await.0, 200);
+    }
+    for _ in 0..100 {
+        assert_eq!(client.call(Method::Post, "login/start", json!({})).await.0, 429);
+    }
+    let rows = client.hub.db.query(sql!("SELECT count(*) AS n FROM ceremonies")).await.unwrap();
+    assert_eq!(rows[0]["n"], json!(60));
+    client.now += MINUTE;
+    assert_eq!(client.login_after(&passkey, 1).await, 200);
 }

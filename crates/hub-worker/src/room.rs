@@ -1,5 +1,10 @@
-use std::time::Duration;
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    time::Duration,
+};
 
+use futures_util::future::join_all;
 use hub_core::{Grant, MachineChallenge, Revocation, relay};
 use protocol::{HubMessage, PING, PONG, close};
 use serde::{Deserialize, Serialize};
@@ -11,12 +16,13 @@ use worker::{
 
 use crate::{
     App, now,
-    rooms::{GRANT, ORIGIN},
+    rooms::{CLIENT, GRANT, ORIGIN},
 };
 
-const MAX_BROWSERS: usize = 100;
-/// Machines that have not proved who they are yet.
-const MAX_PENDING: usize = 4;
+/// Connections that have not proved to be the machine yet. Beyond a limit the oldest is closed. A
+/// genuine one needs only a moment, so strangers would have to open this many within it.
+const MAX_PENDING: usize = 100;
+const MAX_PENDING_PER_CLIENT: usize = 10;
 /// Machines ping every 25 seconds, so this allows two misses.
 const SILENCE: i64 = 70;
 const CHECK_EVERY: Duration = Duration::from_secs(60);
@@ -32,7 +38,10 @@ enum Peer {
     Pending {
         challenge: MachineChallenge,
         origin: String,
+        client: String,
     },
+    /// A machine whose answer is being checked.
+    Authenticating,
     Machine {
         since: i64,
     },
@@ -53,6 +62,12 @@ enum Peer {
 pub struct Room {
     state: State,
     env: Env,
+    /// How many revocations arrived. In memory, because it only matters to a request that is
+    /// waiting, and that keeps the object alive.
+    revocations: Cell<u64>,
+    /// Bytes each user has sent since the machine last had nothing left to read. If the object is
+    /// evicted, nothing was waiting.
+    sent: RefCell<HashMap<String, usize>>,
 }
 
 impl DurableObject for Room {
@@ -61,7 +76,7 @@ impl DurableObject for Room {
         if let Ok(pair) = WebSocketRequestResponsePair::new(PING, PONG) {
             state.set_websocket_auto_response(&pair);
         }
-        Self { state, env }
+        Self { state, env, revocations: Cell::default(), sent: RefCell::default() }
     }
 
     async fn fetch(&self, mut req: Request) -> Result<Response> {
@@ -76,14 +91,14 @@ impl DurableObject for Room {
                 let grant = serde_json::from_str(&header(GRANT)?)?;
                 self.accept_browser(grant, header(ORIGIN)?).await
             }
-            "/machine" => self.accept_machine(header(ORIGIN)?),
+            "/machine" => self.accept_machine(header(ORIGIN)?, header(CLIENT)?),
             _ => Response::error("not found", 404),
         }
     }
 
     async fn websocket_message(&self, socket: WebSocket, message: WebSocketIncomingMessage) -> Result<()> {
         match peer(&socket) {
-            Peer::Pending { challenge, origin } => {
+            Peer::Pending { challenge, origin, .. } => {
                 self.authenticate(&socket, challenge, &origin, message).await
             }
             Peer::Machine { .. } => self.relay_machine(message).await,
@@ -91,7 +106,7 @@ impl DurableObject for Room {
                 self.relay_browser(&socket, channel, &grant, message);
                 self.recheck(&socket, channel, grant, &origin).await;
             }
-            Peer::Closed => {}
+            Peer::Authenticating | Peer::Closed => {}
         }
         Ok(())
     }
@@ -106,15 +121,17 @@ impl DurableObject for Room {
         Ok(())
     }
 
-    /// Runs while browsers are watching, to notice a machine that vanished without a goodbye.
+    /// Runs while browsers are watching, to notice a machine that vanished without a goodbye and
+    /// access that ended while nothing was sent.
     async fn alarm(&self) -> Result<Response> {
-        for socket in self.state.get_websockets_with_tag(MACHINE) {
-            if let Peer::Machine { since } = peer(&socket)
-                && !self.is_alive(&socket, since)
-            {
-                self.left(&socket, close::RESTART).await;
+        self.drop_silent_machine().await;
+        let browsers: Vec<_> = self.state.get_websockets_with_tag(BROWSER);
+        join_all(browsers.iter().map(async |socket| {
+            if let Peer::Browser { channel, grant, origin } = peer(socket) {
+                self.recheck(socket, channel, grant, &origin).await;
             }
-        }
+        }))
+        .await;
         self.schedule_check().await?;
         Response::ok("")
     }
@@ -178,6 +195,25 @@ impl Room {
             .map_or(0, |date| (date.get_time() / 1000.0) as i64)
     }
 
+    /// Bytes sent to this socket that the network has not taken yet.
+    fn waiting(socket: &WebSocket) -> usize {
+        let socket: &JsValue = socket.as_ref().as_ref();
+        js_sys::Reflect::get(socket, &"bufferedAmount".into()).ok().and_then(|n| n.as_f64()).unwrap_or(0.0)
+            as usize
+    }
+
+    /// Ends the connection of a machine that no longer pings. If it is only asleep, it notices
+    /// when it wakes, connects again and is announced.
+    async fn drop_silent_machine(&self) {
+        for socket in self.state.get_websockets_with_tag(MACHINE) {
+            if let Peer::Machine { since } = peer(&socket)
+                && !self.is_alive(&socket, since)
+            {
+                self.left(&socket, close::RESTART).await;
+            }
+        }
+    }
+
     async fn schedule_check(&self) -> Result<()> {
         if self.browsers().next().is_none() || self.machine().is_none() {
             return Ok(());
@@ -196,12 +232,22 @@ impl Room {
     }
 
     async fn accept_browser(&self, grant: Grant, origin: String) -> Result<Response> {
-        // Access may have been withdrawn since the Worker checked it. Nothing may be awaited
-        // between this check and accepting the socket, so that a revocation cannot slip through.
-        let Some(grant) = self.hub(&origin)?.recheck(&grant, now()).await else {
-            return Response::error("access withdrawn", 403);
+        self.drop_silent_machine().await;
+        // Access may have been withdrawn since the Worker checked it. A revocation that arrives
+        // during this check finds no socket to close, and the check may have read the database just
+        // before it, so it has to be repeated. Nothing may be awaited between the last check and
+        // accepting the socket.
+        let hub = self.hub(&origin)?;
+        let grant = loop {
+            let revocations = self.revocations.get();
+            let Some(grant) = hub.recheck(&grant, now()).await else {
+                return Response::error("access withdrawn", 403);
+            };
+            if self.revocations.get() == revocations {
+                break grant;
+            }
         };
-        if self.browsers().count() >= MAX_BROWSERS {
+        if !relay::has_place(self.browsers().map(|(_, _, open)| open.user_id), &grant.user_id) {
             return Response::error("too many connections", 429);
         }
         let channel = loop {
@@ -219,16 +265,23 @@ impl Room {
         Ok(response)
     }
 
-    fn accept_machine(&self, origin: String) -> Result<Response> {
-        let waiting = |socket: &WebSocket| matches!(peer(socket), Peer::Pending { .. });
-        let pending: Vec<_> =
-            self.state.get_websockets_with_tag(MACHINE).into_iter().filter(waiting).collect();
-        for old in pending.iter().take((pending.len() + 1).saturating_sub(MAX_PENDING)) {
-            end(old, close::PROTOCOL);
+    fn accept_machine(&self, origin: String, client: String) -> Result<Response> {
+        let sockets = self.state.get_websockets_with_tag(MACHINE);
+        let pending = sockets.iter().filter_map(|socket| match peer(socket) {
+            Peer::Pending { client, .. } => Some((socket, client)),
+            _ => None,
+        });
+        let (own, others): (Vec<_>, Vec<_>) = pending.partition(|(_, from)| *from == client);
+        if own.len() >= MAX_PENDING_PER_CLIENT {
+            end(own[0].0, close::PROTOCOL);
+        } else if own.len() + others.len() >= MAX_PENDING
+            && let Some((oldest, _)) = others.first().or(own.first())
+        {
+            end(oldest, close::PROTOCOL);
         }
         let challenge = MachineChallenge::new(now());
         let hello = relay::encode(&HubMessage::Challenge { nonce: challenge.nonce.clone() });
-        let (socket, response) = self.accept(&[MACHINE], &Peer::Pending { challenge, origin })?;
+        let (socket, response) = self.accept(&[MACHINE], &Peer::Pending { challenge, origin, client })?;
         send(&socket, &hello);
         Ok(response)
     }
@@ -241,7 +294,9 @@ impl Room {
         message: WebSocketIncomingMessage,
     ) {
         // A challenge is good for one attempt.
-        let _ = socket.serialize_attachment(Peer::Closed);
+        if socket.serialize_attachment(Peer::Authenticating).is_err() {
+            return end(socket, close::RESTART);
+        }
         let id = self.state.id().name().unwrap_or_default();
         let answer = match &message {
             WebSocketIncomingMessage::String(text) => serde_json::from_str(text).ok(),
@@ -252,6 +307,10 @@ impl Room {
             (Ok(_), None) => Err("expected authentication"),
             (Err(_), _) => Err("the hub is misconfigured"),
         };
+        // The machine may have gone, or been removed, during the check.
+        if !matches!(peer(socket), Peer::Authenticating) {
+            return;
+        }
         let version = match verdict {
             Ok(version) => version,
             Err(reason) => {
@@ -301,6 +360,10 @@ impl Room {
         grant: &Grant,
         message: WebSocketIncomingMessage,
     ) {
+        let size = match &message {
+            WebSocketIncomingMessage::String(text) => text.len(),
+            WebSocketIncomingMessage::Binary(bytes) => bytes.len(),
+        };
         let (outcome, text) = match message {
             WebSocketIncomingMessage::String(text) => {
                 (relay::browser_text(grant, channel, &text), Some(text))
@@ -308,6 +371,12 @@ impl Room {
             WebSocketIncomingMessage::Binary(bytes) => (relay::browser_binary(grant, channel, bytes), None),
         };
         let machine = self.machine();
+        if let (relay::FromBrowser::Text(_) | relay::FromBrowser::Binary(_), Some(machine)) =
+            (&outcome, &machine)
+            && !self.count(grant, machine, size)
+        {
+            return self.browser_left(socket, channel, grant, close::TOO_SLOW);
+        }
         match (outcome, machine) {
             (relay::FromBrowser::Text(text), Some(machine)) => send(&machine, &text),
             (relay::FromBrowser::Binary(bytes), Some(machine)) => drop(machine.send_with_bytes(bytes)),
@@ -319,6 +388,22 @@ impl Room {
             (relay::FromBrowser::Reply(reply), _) => send(socket, &relay::encode(&reply)),
             (relay::FromBrowser::Close(code), _) => self.browser_left(socket, channel, grant, code),
         }
+    }
+
+    /// Adds to what the machine still has to read. Returns false if this user has too much waiting.
+    /// The runtime tells only the total, so both that and the user's own part must be too large.
+    fn count(&self, grant: &Grant, machine: &WebSocket, size: usize) -> bool {
+        let waiting = Self::waiting(machine);
+        let mut sent = self.sent.borrow_mut();
+        if waiting == 0 {
+            sent.clear();
+        }
+        let own = sent.entry(grant.user_id.clone()).or_default();
+        if waiting.min(*own) + size > relay::MAX_QUEUED_FOR_MACHINE {
+            return false;
+        }
+        *own += size;
+        true
     }
 
     /// Looks at the database again when a grant is a minute old. It runs after the message has been
@@ -360,11 +445,12 @@ impl Room {
                     hub.machine_seen(&self.state.id().name().unwrap_or_default(), now()).await;
                 }
             }
-            Peer::Pending { .. } | Peer::Closed => end(socket, code),
+            Peer::Pending { .. } | Peer::Authenticating | Peer::Closed => end(socket, code),
         }
     }
 
     fn revoke(&self, revocation: &Revocation) {
+        self.revocations.set(self.revocations.get() + 1);
         for (socket, channel, grant) in self.browsers() {
             if grant.covered_by(revocation) {
                 self.browser_left(&socket, channel, &grant, close::REVOKED);

@@ -86,6 +86,10 @@ To add a language, copy `web/src/i18n/en.tsx`, translate it, and register it in 
 
 | | |
 | --- | --- |
-| Interruption covered by replay | 1 MiB of output per open terminal, kept for 2 minutes. After that the screen is redrawn instead |
-| Connections per machine | 100 |
-| Message size | 256 KiB; larger input is split |
+| Interruption after which a terminal continues where it stopped | 2 minutes. After that the screen is redrawn instead |
+| Output held for a browser that is slow or away | 512 KiB per terminal. Then its tmux client waits; nothing is lost |
+| Input waiting for a program that is not reading | 1 MiB per terminal. Beyond it the terminal is disconnected |
+| Connections per machine | 100, of which 32 per person. Every open terminal is one |
+| Terminals per machine | 500, of which 64 per person, including those waiting to be resumed |
+| Requests at once per connection | 4 |
+| Message size | 4 KiB from a browser, 256 KiB from a machine. Input travels separately, in pieces of 16 KiB |

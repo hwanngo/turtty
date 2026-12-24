@@ -19,12 +19,14 @@ browser ──wss──▶ hub ◀──wss── turtty service ──pty──
 
 Every open terminal is one browser WebSocket and one client process, such as `tmux attach`, in a pseudo-terminal on the machine. All browsers share the machine's single connection; the hub assigns each a channel number and fills it in itself.
 
-Each output byte has an offset. The service keeps the last 1 MiB per terminal. A browser that reconnects sends the epoch and the next offset it needs:
+Each output byte has an offset. The service keeps what the browser has not acknowledged, and keeps the client for 2 minutes after the browser has gone. A browser that reconnects sends the epoch and the next offset it needs:
 
-- Still available: output continues at that byte.
-- Too old, or the service has restarted: a new client is attached and tmux redraws the screen.
+- The client is still there: output continues at that byte.
+- It is not, because 2 minutes have passed or the service has restarted: a new client is attached and tmux redraws the screen.
 
-The browser acknowledges what it has drawn. The service stops reading from the pseudo-terminal when 256 KiB is unacknowledged, so a slow browser slows down its own client instead of filling memory. Other clients are unaffected. This also bounds what the hub has to hold.
+The browser acknowledges what it has drawn. At most 64 KiB is on its way to one browser, and 256 KiB over the whole connection; beyond that, each terminal may still have 16 KiB on its way. The service stops reading from the pseudo-terminal when it holds 512 KiB, so a slow browser slows down its own client instead of filling memory, and no output is thrown away. Other clients are unaffected. This also bounds what the hub has to hold.
+
+Input has no acknowledgements. If more than 1 MiB waits for a program that is not reading, the terminal is disconnected. Dropping only what does not fit would join unrelated pieces of text.
 
 While old output is replayed, the terminal emulator may answer old queries. Those answers are dropped, or they would arrive as typed text.
 
@@ -34,7 +36,7 @@ Both sides ping every 25 seconds and reconnect with random, growing delays up to
 
 ## The Durable Object
 
-It may be evicted from memory at any time while its sockets stay open, so everything it knows about a socket is attached to that socket. Pings are answered by the runtime without waking it. An alarm runs only while a browser is watching, to notice machines that vanished without closing.
+It may be evicted from memory at any time while its sockets stay open, so everything it knows about a socket is attached to that socket. Pings are answered by the runtime without waking it. An alarm runs only while a browser is watching, to notice machines that vanished without closing and access that has ended. Counters that matter only while a request is waiting, or while a machine still has input to read, stay in memory.
 
 ## Database
 

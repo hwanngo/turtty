@@ -4,7 +4,11 @@
 //! [`Limits::retain`], so a browser can resume by offset. It is a single task that never waits on
 //! a slow browser, PTY or backend command.
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, hash_map::Entry},
+    sync::Arc,
+    time::Duration,
+};
 
 use protocol::{
     BrowserMessage, ErrorCode, Frame, FrameKind, HubMessage, MAX_PAYLOAD, MachineMessage, Resume, Role,
@@ -37,6 +41,10 @@ pub struct Limits {
     /// How often to compare attached clients with the backend's view.
     pub reconcile: Duration,
     pub max_attachments: usize,
+    /// More than the connections a hub allows one person, so that some can wait to be resumed.
+    pub max_attachments_per_principal: usize,
+    /// Backend commands running at once for one browser connection.
+    pub max_commands: usize,
 }
 
 impl Default for Limits {
@@ -49,6 +57,8 @@ impl Default for Limits {
             flush: Duration::from_millis(33),
             reconcile: Duration::from_secs(2),
             max_attachments: 500,
+            max_attachments_per_principal: 64,
+            max_commands: 4,
         }
     }
 }
@@ -108,6 +118,7 @@ struct PendingAttach {
 }
 
 struct AttachRequest {
+    generation: u64,
     ticket: u64,
     channel: u32,
     request_id: u32,
@@ -120,8 +131,9 @@ struct AttachRequest {
 /// Results of backend commands that ran outside the engine task.
 enum Done {
     Reply { generation: u64, channel: u32, body: ServiceMessage },
+    Sessions { generation: u64, result: Result<Vec<SessionInfo>, BackendError> },
     Attach { request: AttachRequest, plan: Result<AttachPlan, BackendError> },
-    ClientExited { epoch: String, session_exists: bool },
+    ClientLeft { epoch: String, session_exists: bool },
     Clients(HashMap<u32, ClientState>),
 }
 
@@ -131,6 +143,12 @@ pub struct Engine {
     max_role: Role,
     attachments: Vec<Attachment>,
     pending: HashMap<u32, PendingAttach>,
+    /// Backend commands running or waiting, by channel.
+    commands: HashMap<u32, usize>,
+    /// Channels and request IDs that the running `list` answers. Empty when none runs.
+    listing: Vec<(u32, u32)>,
+    /// Those that arrived meanwhile. They need a new `list`, as sessions may have changed since.
+    list_next: Vec<(u32, u32)>,
     connection: Option<Connection>,
     /// Increases with every connection, so late results never reach a newer one.
     generation: u64,
@@ -153,6 +171,9 @@ impl Engine {
             max_role,
             attachments: Vec::new(),
             pending: HashMap::new(),
+            commands: HashMap::new(),
+            listing: Vec::new(),
+            list_next: Vec::new(),
             connection: None,
             generation: 0,
             next_ticket: 0,
@@ -208,6 +229,9 @@ impl Engine {
     fn disconnected(&mut self) {
         self.connection = None;
         self.pending.clear();
+        self.commands.clear();
+        self.list_next.clear();
+        self.listing.clear();
         let now = Instant::now();
         for attachment in &mut self.attachments {
             if attachment.channel().is_some() {
@@ -228,16 +252,14 @@ impl Engine {
             return self.error(channel, body.request_id(), ErrorCode::Forbidden, message);
         }
         match body {
-            BrowserMessage::ListSessions { request_id } => self.reply(channel, move |backends| async move {
-                match backends.list().await {
-                    Ok(sessions) => {
-                        ServiceMessage::Sessions { request_id, sessions, presets: backends.presets() }
-                    }
-                    Err(error) => failure(request_id, &error),
+            BrowserMessage::ListSessions { request_id } => {
+                if self.start_command(channel, request_id) {
+                    self.list_next.push((channel, request_id));
+                    self.list();
                 }
-            }),
+            }
             BrowserMessage::CreateSession { request_id, preset, name } => {
-                self.reply(channel, move |backends| async move {
+                self.reply(channel, request_id, move |backends| async move {
                     match backends.create(&preset, &name).await {
                         Ok(session) => created(request_id, session),
                         Err(error) => failure(request_id, &error),
@@ -245,7 +267,7 @@ impl Engine {
                 });
             }
             BrowserMessage::CloseSession { request_id, session } => {
-                self.reply(channel, move |backends| async move {
+                self.reply(channel, request_id, move |backends| async move {
                     match backends.close(&session).await {
                         Ok(()) => ServiceMessage::Closed { request_id },
                         Err(error) => failure(request_id, &error),
@@ -253,6 +275,7 @@ impl Engine {
                 });
             }
             BrowserMessage::Attach { request_id, session, size, resume } => {
+                let previous = self.on_channel(channel).map(|attachment| attachment.epoch.clone());
                 self.detach(channel);
                 let size = size.clamped();
                 if let Some(resume) = resume
@@ -260,10 +283,19 @@ impl Engine {
                 {
                     return;
                 }
+                // Nobody will resume it, and its client would otherwise run on for `retain`.
+                if let Some(epoch) = previous {
+                    self.attachments.retain(|a| a.epoch != epoch);
+                }
+                if !self.start_command(channel, request_id) {
+                    return;
+                }
                 self.next_ticket += 1;
                 let ticket = self.next_ticket;
                 self.pending.insert(channel, PendingAttach { ticket });
-                let request = AttachRequest { ticket, channel, request_id, session, principal, role, size };
+                let generation = self.generation;
+                let request =
+                    AttachRequest { generation, ticket, channel, request_id, session, principal, role, size };
                 let (backends, done) = (self.backends.clone(), self.done_tx.clone());
                 tokio::spawn(async move {
                     let plan = backends.plan_attach(&request.session, request.role).await;
@@ -303,8 +335,11 @@ impl Engine {
             return self.error(channel, None, ErrorCode::Forbidden, "viewers cannot type".into());
         }
         if attachment.client.input(frame.payload).is_err() {
-            let message = "input dropped: the program is not reading".to_owned();
+            // Accepting input again later would join what comes before and after the gap.
+            let epoch = attachment.epoch.clone();
+            let message = "only part of your input arrived: the program is not reading".to_owned();
             self.error(channel, None, ErrorCode::InputOverflow, message);
+            self.finish(&epoch, ServiceMessage::Detached);
         }
     }
 
@@ -346,7 +381,10 @@ impl Engine {
 
     fn start_attachment(&mut self, request: AttachRequest, plan: AttachPlan) {
         let AttachRequest { channel, request_id, session, principal, role, size, .. } = request;
-        self.make_room();
+        if !self.make_room(&principal) {
+            let message = "too many terminals are open on this machine".to_owned();
+            return self.error(channel, Some(request_id), ErrorCode::Backend, message);
+        }
         let epoch = new_epoch();
         let follows_session = plan.fixed_size.is_some();
         let size = plan.fixed_size.unwrap_or(size).clamped();
@@ -384,25 +422,23 @@ impl Engine {
         );
     }
 
-    /// Drops the attachment that has been without a browser the longest, if the table is full.
-    fn make_room(&mut self) {
-        if self.attachments.len() < self.limits.max_attachments {
-            return;
+    /// At a limit, ends one of the same person's attachments: the one without a browser the
+    /// longest, or else the quietest. Returns false if there is none, because other people's
+    /// terminals are not theirs to end.
+    fn make_room(&mut self, principal: &str) -> bool {
+        let own = || self.attachments.iter().filter(|a| a.principal == principal);
+        if self.attachments.len() < self.limits.max_attachments
+            && own().count() < self.limits.max_attachments_per_principal
+        {
+            return true;
         }
-        let oldest = self
-            .attachments
-            .iter()
-            .enumerate()
-            .filter_map(|(index, a)| match a.link {
-                Link::Lost(since) => Some((since, index)),
-                Link::Connected(_) => None,
-            })
-            .min();
-        let index = oldest.map_or(0, |(_, index)| index);
-        let removed = self.attachments.swap_remove(index);
-        if let Some(channel) = removed.channel() {
-            self.event(channel, ServiceMessage::Detached);
-        }
+        let oldest = own().min_by_key(|a| match a.link {
+            Link::Lost(since) => (0, since),
+            Link::Connected(_) => (1, a.last_sent),
+        });
+        let Some(epoch) = oldest.map(|a| a.epoch.clone()) else { return false };
+        self.finish(&epoch, ServiceMessage::Detached);
+        true
     }
 
     fn detach(&mut self, channel: u32) {
@@ -421,24 +457,39 @@ impl Engine {
             }
             PtyEvent::Exited { epoch } => {
                 let Some(attachment) = self.attachments.iter().find(|a| a.epoch == epoch) else { return };
-                let session = attachment.session.clone();
-                let (backends, done) = (self.backends.clone(), self.done_tx.clone());
-                tokio::spawn(async move {
-                    let session_exists = backends.exists(&session).await;
-                    let _ = done.send(Done::ClientExited { epoch, session_exists });
-                });
+                self.client_left(epoch, attachment.session.clone());
             }
         }
+    }
+
+    /// Ends an attachment whose client is no longer in `session`, once it is known whether the
+    /// session itself still exists.
+    fn client_left(&self, epoch: String, session: String) {
+        let (backends, done) = (self.backends.clone(), self.done_tx.clone());
+        tokio::spawn(async move {
+            let session_exists = backends.exists(&session).await;
+            let _ = done.send(Done::ClientLeft { epoch, session_exists });
+        });
     }
 
     fn done(&mut self, done: Done) {
         match done {
             Done::Reply { generation, channel, body } => {
                 if generation == self.generation {
+                    self.command_done(channel);
                     self.event(channel, body);
                 }
             }
+            Done::Sessions { generation, result } => {
+                if generation == self.generation {
+                    self.listed(&result);
+                }
+            }
             Done::Attach { request, plan } => {
+                if request.generation != self.generation {
+                    return;
+                }
+                self.command_done(request.channel);
                 // The browser may have left or asked for another session in the meantime.
                 if self.pending.get(&request.channel).is_none_or(|p| p.ticket != request.ticket) {
                     return;
@@ -449,7 +500,7 @@ impl Engine {
                     Err(error) => self.event(request.channel, failure(request.request_id, &error)),
                 }
             }
-            Done::ClientExited { epoch, session_exists } => {
+            Done::ClientLeft { epoch, session_exists } => {
                 let body =
                     if session_exists { ServiceMessage::Detached } else { ServiceMessage::SessionEnded };
                 self.finish(&epoch, body);
@@ -477,23 +528,23 @@ impl Engine {
         });
     }
 
-    /// Follows window size changes for viewers, and ends clients that tmux moved to another
-    /// session (`detach-on-destroy off` does that when a session closes).
+    /// Follows window size changes for viewers, and ends clients that are now in another session:
+    /// the user switched, or the session closed with `detach-on-destroy off`.
     fn reconcile(&mut self, clients: &HashMap<u32, ClientState>) {
         let mut moved = Vec::new();
         let mut resized = Vec::new();
         for attachment in &mut self.attachments {
             let Some(state) = clients.get(&attachment.client.pid()) else { continue };
             if state.session != attachment.session {
-                moved.push(attachment.epoch.clone());
+                moved.push((attachment.epoch.clone(), attachment.session.clone()));
             } else if attachment.follows_session && state.size != attachment.size {
                 attachment.size = state.size;
                 attachment.client.resize(state.size);
                 resized.extend(attachment.channel().map(|channel| (channel, state.size)));
             }
         }
-        for epoch in moved {
-            self.finish(&epoch, ServiceMessage::SessionEnded);
+        for (epoch, session) in moved {
+            self.client_left(epoch, session);
         }
         for (channel, size) in resized {
             self.event(channel, ServiceMessage::Resized { size });
@@ -565,12 +616,64 @@ impl Engine {
         self.attachments.iter_mut().find(|a| a.channel() == Some(channel))
     }
 
+    /// Counts a backend command, or refuses it if the browser already has too many running.
+    fn start_command(&mut self, channel: u32, request_id: u32) -> bool {
+        let running = self.commands.entry(channel).or_default();
+        if *running >= self.limits.max_commands {
+            let message = "too many requests at once; try again in a moment".to_owned();
+            self.error(channel, Some(request_id), ErrorCode::Backend, message);
+            return false;
+        }
+        *running += 1;
+        true
+    }
+
+    fn command_done(&mut self, channel: u32) {
+        if let Entry::Occupied(mut running) = self.commands.entry(channel) {
+            *running.get_mut() -= 1;
+            if *running.get() == 0 {
+                running.remove();
+            }
+        }
+    }
+
+    /// Answers everyone who is waiting with one `list`, unless one is still running.
+    fn list(&mut self) {
+        if !self.listing.is_empty() || self.list_next.is_empty() {
+            return;
+        }
+        self.listing = std::mem::take(&mut self.list_next);
+        let (backends, done, generation) = (self.backends.clone(), self.done_tx.clone(), self.generation);
+        tokio::spawn(async move {
+            let _ = done.send(Done::Sessions { generation, result: backends.list().await });
+        });
+    }
+
+    fn listed(&mut self, result: &Result<Vec<SessionInfo>, BackendError>) {
+        for (channel, request_id) in std::mem::take(&mut self.listing) {
+            self.command_done(channel);
+            let body = match result {
+                Ok(sessions) => ServiceMessage::Sessions {
+                    request_id,
+                    sessions: sessions.clone(),
+                    presets: self.backends.presets(),
+                },
+                Err(error) => failure(request_id, error),
+            };
+            self.event(channel, body);
+        }
+        self.list();
+    }
+
     /// Runs a backend operation off the engine task and sends its result to the browser.
-    fn reply<F, Fut>(&self, channel: u32, operation: F)
+    fn reply<F, Fut>(&mut self, channel: u32, request_id: u32, operation: F)
     where
         F: FnOnce(Arc<Backends>) -> Fut + Send + 'static,
         Fut: Future<Output = ServiceMessage> + Send,
     {
+        if !self.start_command(channel, request_id) {
+            return;
+        }
         let (backends, done, generation) = (self.backends.clone(), self.done_tx.clone(), self.generation);
         tokio::spawn(async move {
             let body = operation(backends).await;

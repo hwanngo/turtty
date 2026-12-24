@@ -9,7 +9,7 @@ use webauthn_rs_proto::ResidentKeyRequirement;
 use crate::{
     ApiError, CodeKind, Db, Hub, Live, Request, Response,
     api::ApiResult,
-    codes::Code,
+    codes::{Code, void_access_codes},
     db::{all, one},
     role_name,
     session::{Session, cookie},
@@ -151,6 +151,25 @@ impl<D: Db, L: Live> Hub<D, L> {
         if let (Some(machine_id), Some(role)) = (&code.machine_id, code.role) {
             statements.push(grant_statement(&code, machine_id, role_name(role), &user_id, req.now));
         }
+        if code.kind == CodeKind::Setup {
+            // After a recovery, nothing issued before it may lead back into the account. For a new
+            // owner this only voids other setup codes. The passkey exists only if `code` was unused.
+            statements.push(sql!(
+                "UPDATE codes SET consumed_at = ?1
+                 WHERE (kind = 'setup' OR user_id = ?2) AND id <> ?3 AND consumed_at IS NULL
+                   AND EXISTS (SELECT 1 FROM passkeys WHERE id = ?4)",
+                req.now,
+                &user_id,
+                &code.id,
+                &id
+            ));
+            statements.push(sql!(
+                "DELETE FROM sessions
+                 WHERE user_id = ?1 AND EXISTS (SELECT 1 FROM passkeys WHERE id = ?2)",
+                &user_id,
+                &id
+            ));
+        }
         statements.push(code.consume(req.now));
         let changed = self.db.execute(statements).await?;
         if changed.last() != Some(&true) || changed.get(passkey_statement) != Some(&true) {
@@ -158,7 +177,7 @@ impl<D: Db, L: Live> Hub<D, L> {
         }
 
         if code.kind == CodeKind::Setup && registration.new_user.is_none() {
-            self.end_sessions(&user_id, None).await?;
+            self.revoke_user(&user_id, None).await?;
             self.record(req.now, Some(&user_id), None, "recover", "").await;
         }
         self.record(req.now, Some(&user_id), None, "add_passkey", code.kind.name()).await;
@@ -166,6 +185,7 @@ impl<D: Db, L: Live> Hub<D, L> {
     }
 
     pub(crate) async fn login_start(&self, req: &Request) -> ApiResult {
+        self.limit_sign_ins(req).await?;
         let (mut options, state) = self.webauthn.start_discoverable_authentication()?;
         // The library assumes autofill; ours is an ordinary button.
         options.mediation = None;
@@ -288,14 +308,17 @@ impl<D: Db, L: Live> Hub<D, L> {
         session.require_verified(req.now)?;
         let changed = self
             .db
-            .execute(vec![sql!(
-                "DELETE FROM passkeys WHERE id = ?1 AND user_id = ?2
-                 AND (SELECT count(*) FROM passkeys WHERE user_id = ?2) > 1",
-                id,
-                &session.user_id
-            )])
+            .execute(vec![
+                sql!(
+                    "DELETE FROM passkeys WHERE id = ?1 AND user_id = ?2
+                     AND (SELECT count(*) FROM passkeys WHERE user_id = ?2) > 1",
+                    id,
+                    &session.user_id
+                ),
+                void_access_codes(&session.user_id, req.now),
+            ])
             .await?;
-        if changed != [true] {
+        if changed.first() != Some(&true) {
             return Err(ApiError::Conflict("keep at least one passkey, or you could not sign in".into()));
         }
         // Its sessions went with it. Other sockets reconnect on their own.

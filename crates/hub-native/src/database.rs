@@ -9,7 +9,10 @@ use rusqlite::{Connection, types::ValueRef};
 use thiserror::Error;
 
 /// Applied in order; `PRAGMA user_version` records how many have run.
-const MIGRATIONS: &[&str] = &[include_str!("../../../migrations/0001_initial.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../../../migrations/0001_initial.sql"),
+    include_str!("../../../migrations/0002_ceremony_expiry.sql"),
+];
 
 #[derive(Debug, Error)]
 pub enum OpenError {
@@ -55,6 +58,8 @@ impl Sqlite {
         {
             let backup = backup_path(path, version);
             let _ = std::fs::remove_file(&backup);
+            // SQLite accepts an empty file here, and would create its own readable by others.
+            create_private_file(&backup)?;
             connection.execute("VACUUM INTO ?1", [backup.to_string_lossy()])?;
             tracing::info!(backup = %backup.display(), "backed up the database before upgrading it");
         }
@@ -170,6 +175,27 @@ mod tests {
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         Connection::open(&path).unwrap().pragma_update(None, "user_version", 999).unwrap();
         assert!(matches!(Sqlite::open(&path), Err(OpenError::TooNew)));
+    }
+
+    #[test]
+    fn upgrades_an_older_database_after_a_private_backup() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hub.sqlite");
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(MIGRATIONS[0]).unwrap();
+        old.execute("INSERT INTO users (id, name, created_at) VALUES ('a', 'a', 0)", []).unwrap();
+        old.pragma_update(None, "user_version", 1).unwrap();
+        drop(old);
+        drop(Sqlite::open(&path).unwrap());
+        let backup = backup_path(&path, 1);
+        assert_eq!(std::fs::metadata(&backup).unwrap().permissions().mode() & 0o777, 0o600);
+        for (file, version) in [(&path, MIGRATIONS.len() as u32), (&backup, 1)] {
+            let db = Connection::open(file).unwrap();
+            let found: u32 = db.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
+            let users: u32 = db.query_row("SELECT count(*) FROM users", [], |row| row.get(0)).unwrap();
+            assert_eq!((found, users), (version, 1), "{}", file.display());
+        }
     }
 
     #[tokio::test]

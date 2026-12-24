@@ -1,4 +1,9 @@
-use std::{net::SocketAddr, path::PathBuf, process::ExitCode, time::Duration};
+use std::{
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    path::PathBuf,
+    process::ExitCode,
+    time::Duration,
+};
 
 use clap::{Args, Parser, Subcommand};
 use hub_core::{Db, Method, Request};
@@ -180,8 +185,8 @@ async fn serve(options: Serve, identities: &Identities, config: Config) -> Resul
     }
     let mut tasks = JoinSet::new();
     if !options.hub_only {
-        // Certificates name the public host, so only plain HTTP can take the loopback shortcut.
-        let address = if secure { origin.clone() } else { loopback(server.address()?) };
+        // Certificates name the public host, so only plain HTTP can take the shortcut.
+        let address = if secure { origin.clone() } else { local_url(server.address()?) };
         let identities = identities.clone();
         tasks.spawn(async move {
             let identity = match local_identity(&hub, &identities).await {
@@ -198,9 +203,14 @@ async fn serve(options: Serve, identities: &Identities, config: Config) -> Resul
     Ok(())
 }
 
-fn loopback(address: SocketAddr) -> String {
-    let host = if address.is_ipv6() { "[::1]" } else { "127.0.0.1" };
-    format!("http://{host}:{}", address.port())
+/// Where this process reaches a server it has bound to `address`.
+fn local_url(mut address: SocketAddr) -> String {
+    match address.ip() {
+        IpAddr::V4(ip) if ip.is_unspecified() => address.set_ip(Ipv4Addr::LOCALHOST.into()),
+        IpAddr::V6(ip) if ip.is_unspecified() => address.set_ip(Ipv6Addr::LOCALHOST.into()),
+        _ => {}
+    }
+    format!("http://{address}")
 }
 
 /// Pairs the hub's own machine, once somebody owns the hub.
@@ -385,6 +395,19 @@ mod tests {
             ["hub.example", "http://hub.example", "https://a/b", "https://a@b", "http://localhost.evil"]
         {
             assert!(normalize_hub(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_hubs_own_machine_dials_where_the_hub_listens() {
+        for (listen, url) in [
+            ("127.0.0.1:7681", "http://127.0.0.1:7681"),
+            ("192.168.1.5:7681", "http://192.168.1.5:7681"),
+            ("[fd00::5]:7681", "http://[fd00::5]:7681"),
+            ("0.0.0.0:7681", "http://127.0.0.1:7681"),
+            ("[::]:7681", "http://[::1]:7681"),
+        ] {
+            assert_eq!(local_url(listen.parse().unwrap()), url);
         }
     }
 

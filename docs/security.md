@@ -14,9 +14,10 @@ To limit what a hub can ever do on a machine, set [`max_role = "viewer"`](compat
 ## Accounts
 
 - Sign-in is by passkey with user verification. There are no passwords to steal or phish.
-- Sessions end after 12 hours without use, and always after 7 days. Cookies are `HttpOnly`, `Secure` and `SameSite=Strict`; the database stores only hashes.
-- Inviting, adding devices, pairing, and removing machines, passkeys or people require a passkey check from the last five minutes.
-- Codes are random, work once, expire, and are stored hashed. They travel in the part of a link that browsers do not send to servers. After repeated wrong codes an address has to wait. Behind a proxy, the direct hub sees one address and everyone shares the allowance.
+- Sessions end after 12 hours without use, and always after 7 days. An open terminal counts as use, even if nobody touches it: a tab left open stays signed in for up to 7 days. Cookies are `HttpOnly`, `Secure` and `SameSite=Strict`; the database stores only hashes.
+- Inviting, adding devices, pairing, changing roles, and removing machines, passkeys or people require a passkey check from the last five minutes. Leaving a machine that was shared with you does not.
+- Codes are random, work once, expire, and are stored hashed. They travel in the part of a link that browsers do not send to servers. Signing out everywhere or removing a passkey voids your unused codes for devices and machines. Recovering the owner account also voids its unused invitations and all other setup codes.
+- After 10 wrong codes or 60 sign-ins within a minute, an address has to wait. Behind a proxy, the direct hub sees one address and everyone shares the allowance.
 
 ## Machines
 
@@ -28,7 +29,8 @@ To limit what a hub can ever do on a machine, set [`max_role = "viewer"`](compat
 ## Access
 
 - The hub decides the role; a browser cannot claim one. Every message is checked against it, and the machine checks again.
-- Removing someone closes their connections immediately. In addition, each open connection is checked against the database every minute while in use.
+- Removing someone closes their connections immediately. In addition, each open connection is checked against the database about every minute while the machine is online.
+- One person can have 32 connections to a machine, of 100 in total. If they send faster than the machine reads, their own connection is closed, not the machine's.
 - Requests that change something must come from the hub's own page.
 
 ## The page

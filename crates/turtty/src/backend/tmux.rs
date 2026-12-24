@@ -98,7 +98,9 @@ impl Tmux {
             return Err(BackendError::NotFound);
         }
         let mut args = self.server_args.clone();
-        args.extend(["-u", "attach-session"].map(OsString::from));
+        // `-E`, or tmux would replace the session's `SSH_AUTH_SOCK`, `DISPLAY` and the like with the
+        // service's own.
+        args.extend(["-u", "attach-session", "-E"].map(OsString::from));
         let mut fixed_size = None;
         if role == Role::Viewer {
             // tmux ignores this client's size only while another client is attached, so its PTY

@@ -9,39 +9,44 @@ use std::{
 use axum::extract::ws::Message;
 use hub_core::{
     Grant, Live, Revocation,
-    relay::{self, MAX_QUEUED},
+    relay::{self, MAX_QUEUED, MAX_QUEUED_FOR_MACHINE},
 };
 use protocol::close;
 use tokio::sync::{mpsc, watch};
 
-/// Input waiting for one machine, over all its browsers.
-const MAX_QUEUED_FOR_MACHINE: usize = 4 * 1024 * 1024;
-const MAX_BROWSERS_PER_MACHINE: usize = 100;
-
-/// The sending side of one WebSocket. Never blocks: a peer that falls behind is closed.
+/// The sending side of one WebSocket. Never blocks: whoever overfills it is closed.
 #[derive(Clone)]
 pub struct Peer {
-    messages: mpsc::UnboundedSender<Message>,
+    messages: mpsc::UnboundedSender<Queued>,
+    /// Bytes from the hub itself or, at a browser, from its machine.
     queued: Arc<AtomicUsize>,
-    limit: usize,
     close: watch::Sender<Option<u16>>,
+}
+
+/// A message waiting to be written, and the count it is part of until then.
+pub struct Queued {
+    pub message: Message,
+    count: Arc<AtomicUsize>,
+}
+
+impl Queued {
+    /// Returns the message and what to call once it has been written to the network.
+    pub fn take(self) -> (Message, impl FnOnce()) {
+        let (bytes, count) = (size(&self.message), self.count);
+        let written = move || {
+            count.fetch_sub(bytes, Ordering::Relaxed);
+        };
+        (self.message, written)
+    }
 }
 
 /// The receiving side, driven by the task that owns the WebSocket.
 pub struct Outbox {
-    pub messages: mpsc::UnboundedReceiver<Message>,
+    pub messages: mpsc::UnboundedReceiver<Queued>,
     pub close: watch::Receiver<Option<u16>>,
-    queued: Arc<AtomicUsize>,
 }
 
-impl Outbox {
-    /// Call once a message has been written to the network.
-    pub fn sent(&self, bytes: usize) {
-        self.queued.fetch_sub(bytes, Ordering::Relaxed);
-    }
-}
-
-pub fn size(message: &Message) -> usize {
+fn size(message: &Message) -> usize {
     match message {
         Message::Text(text) => text.len(),
         Message::Binary(bytes) => bytes.len(),
@@ -50,29 +55,28 @@ pub fn size(message: &Message) -> usize {
 }
 
 impl Peer {
-    fn new(limit: usize) -> (Self, Outbox) {
+    pub fn new() -> (Self, Outbox) {
         let (messages, receiver) = mpsc::unbounded_channel();
         let (close, closed) = watch::channel(None);
-        let queued = Arc::new(AtomicUsize::new(0));
-        let peer = Self { messages, queued: queued.clone(), limit, close };
-        (peer, Outbox { messages: receiver, close: closed, queued })
-    }
-
-    pub fn browser() -> (Self, Outbox) {
-        Self::new(MAX_QUEUED)
-    }
-
-    pub fn machine() -> (Self, Outbox) {
-        Self::new(MAX_QUEUED_FOR_MACHINE)
+        (Self { messages, queued: Arc::default(), close }, Outbox { messages: receiver, close: closed })
     }
 
     pub fn send(&self, message: Message) {
+        if !self.send_counted(message, &self.queued, MAX_QUEUED) {
+            self.close(close::TOO_SLOW);
+        }
+    }
+
+    /// Returns false, without sending, if `count` would pass `limit`.
+    fn send_counted(&self, message: Message, count: &Arc<AtomicUsize>, limit: usize) -> bool {
         let bytes = size(&message);
-        if self.queued.fetch_add(bytes, Ordering::Relaxed) + bytes > self.limit {
-            return self.close(close::TOO_SLOW);
+        if count.fetch_add(bytes, Ordering::Relaxed) + bytes > limit {
+            count.fetch_sub(bytes, Ordering::Relaxed);
+            return false;
         }
         // The task has already ended if this fails.
-        let _ = self.messages.send(message);
+        let _ = self.messages.send(Queued { message, count: count.clone() });
+        true
     }
 
     pub fn close(&self, code: u16) {
@@ -90,6 +94,8 @@ impl Peer {
 struct Machine {
     generation: u64,
     peer: Peer,
+    /// Bytes waiting for this connection, by the person who sent them.
+    queued: HashMap<String, Arc<AtomicUsize>>,
 }
 
 struct Browser {
@@ -121,7 +127,7 @@ impl Rooms {
         let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
         let mut rooms = self.lock();
         let room = rooms.entry(machine_id.to_owned()).or_default();
-        if let Some(old) = room.machine.replace(Machine { generation, peer }) {
+        if let Some(old) = room.machine.replace(Machine { generation, peer, queued: HashMap::new() }) {
             old.peer.close(close::REPLACED);
         }
         announce(room, true);
@@ -159,13 +165,14 @@ impl Rooms {
         }
     }
 
-    /// Adds a browser and returns its channel, or `None` if the machine has too many.
+    /// Adds a browser and returns its channel, or `None` if there are too many.
     pub fn browser_joined(&self, grant: Grant, peer: Peer) -> Option<u32> {
         // Four billion connections per process; a channel is never reused.
         let channel = self.next_channel.fetch_add(1, Ordering::Relaxed);
         let mut rooms = self.lock();
         let room = rooms.entry(grant.machine_id.clone()).or_default();
-        if room.browsers.len() >= MAX_BROWSERS_PER_MACHINE {
+        let open = room.browsers.values().map(|browser| &browser.grant.user_id);
+        if !relay::has_place(open, &grant.user_id) {
             return None;
         }
         peer.send(Message::Text(relay::status(&grant, room.machine.is_some()).into()));
@@ -179,19 +186,24 @@ impl Rooms {
             && let Some(browser) = room.browsers.remove(&channel)
             && let Some(machine) = &room.machine
         {
-            machine.peer.send(Message::Text(relay::browser_left(&browser.grant, channel).into()));
+            let left = Message::Text(relay::browser_left(&browser.grant, channel).into());
+            // Uncounted, because the machine must learn of it, and it must not cost the connection.
+            machine.peer.send_counted(left, &Arc::default(), usize::MAX);
         }
         drop_if_empty(&mut rooms, machine_id);
     }
 
-    /// Returns whether a machine was there to receive the message.
-    pub fn to_machine(&self, machine_id: &str, message: Message) -> bool {
-        let rooms = self.lock();
-        let machine = rooms.get(machine_id).and_then(|room| room.machine.as_ref());
-        if let Some(machine) = machine {
-            machine.peer.send(message);
+    /// Passes on what a browser sent, and closes that browser if its user has too much waiting.
+    /// Returns whether a machine was there.
+    pub fn to_machine(&self, grant: &Grant, browser: &Peer, message: Message) -> bool {
+        let mut rooms = self.lock();
+        let machine = rooms.get_mut(&grant.machine_id).and_then(|room| room.machine.as_mut());
+        let Some(Machine { peer, queued, .. }) = machine else { return false };
+        let count = queued.entry(grant.user_id.clone()).or_default();
+        if !peer.send_counted(message, count, MAX_QUEUED_FOR_MACHINE) {
+            browser.close(close::TOO_SLOW);
         }
-        machine.is_some()
+        true
     }
 
     pub fn close_all(&self, code: u16) {

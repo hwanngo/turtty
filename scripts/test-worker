@@ -14,4 +14,4 @@ until curl -sf "http://localhost:$port/healthz" >/dev/null; do
   if [ "$tries" -gt 300 ]; then cat "$state/log"; exit 1; fi
   sleep 1
 done
-target/debug/examples/hub "http://localhost:$port" "$code" || { tail -40 "$state/log"; exit 1; }
+"${CARGO_TARGET_DIR:-target}/debug/examples/hub" "http://localhost:$port" "$code" || { tail -40 "$state/log"; exit 1; }

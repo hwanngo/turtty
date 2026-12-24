@@ -8,6 +8,7 @@ pub struct Rooms(ObjectNamespace);
 
 pub const ORIGIN: &str = "x-origin";
 pub const GRANT: &str = "x-grant";
+pub const CLIENT: &str = "x-client";
 
 impl Rooms {
     pub fn new(namespace: ObjectNamespace) -> Self {
@@ -33,8 +34,8 @@ impl Rooms {
         self.send(&grant.machine_id, request).await
     }
 
-    pub async fn connect_machine(&self, machine_id: &str, origin: &str) -> Result<Response> {
-        self.send(machine_id, Self::upgrade("machine", &[(ORIGIN, origin)])?).await
+    pub async fn connect_machine(&self, machine_id: &str, origin: &str, client: &str) -> Result<Response> {
+        self.send(machine_id, Self::upgrade("machine", &[(ORIGIN, origin), (CLIENT, client)])?).await
     }
 
     async fn is_online(&self, machine_id: &str) -> Result<bool> {

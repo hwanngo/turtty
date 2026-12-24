@@ -137,6 +137,7 @@ impl<D: Db, L: Live> Hub<D, L> {
     ) -> ApiResult {
         if user_id != session.user_id {
             self.require_owner(session, machine_id).await?;
+            session.require_verified(req.now)?;
         }
         let changed = self
             .db

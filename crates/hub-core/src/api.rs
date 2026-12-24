@@ -1,3 +1,5 @@
+use std::net::{IpAddr, Ipv6Addr};
+
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
 use webauthn_rs::prelude::WebauthnError;
@@ -24,6 +26,15 @@ pub struct Request {
     pub client: String,
     /// Unix seconds.
     pub now: i64,
+}
+
+/// What allowances are counted by. Anyone with IPv6 holds a whole /64, so that counts as one.
+pub fn client_key(address: &str) -> String {
+    match address.parse::<IpAddr>().map(|ip| ip.to_canonical()) {
+        Ok(IpAddr::V6(ip)) => Ipv6Addr::from_bits(ip.to_bits() >> 64 << 64).to_string(),
+        Ok(ip) => ip.to_string(),
+        Err(_) => address.to_owned(),
+    }
 }
 
 impl Request {
@@ -178,5 +189,18 @@ impl<D: Db, L: Live> Hub<D, L> {
 
     pub(crate) fn require_admin(session: &Session) -> Result<(), ApiError> {
         if session.is_admin == 1 { Ok(()) } else { Err(ApiError::Forbidden) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allowances_cover_a_whole_ipv6_network() {
+        assert_eq!(client_key("2001:db8:1:2:3:4:5:6"), client_key("2001:db8:1:2::1"));
+        assert_ne!(client_key("2001:db8:1:2::1"), client_key("2001:db8:1:3::1"));
+        assert_eq!(client_key("::ffff:192.0.2.1"), "192.0.2.1");
+        assert_ne!(client_key("192.0.2.1"), client_key("192.0.2.2"));
     }
 }

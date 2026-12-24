@@ -13,7 +13,7 @@ mod session;
 mod sharing;
 mod util;
 
-pub use api::{ApiError, Method, Request, Response};
+pub use api::{ApiError, Method, Request, Response, client_key};
 pub use codes::{CodeKind, new_setup_code};
 pub use db::{Db, DbError, Row, Statement, Value};
 pub use machines::MachineChallenge;

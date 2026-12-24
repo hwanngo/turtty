@@ -5,6 +5,7 @@ use serde_json::json;
 use crate::{
     ApiError, Db, DbError, Hub, Live, Request, Response, Revocation,
     api::ApiResult,
+    codes::void_access_codes,
     db::{all, one},
     parse_role, sql,
     util::{hash, token},
@@ -116,7 +117,7 @@ impl<D: Db, L: Live> Hub<D, L> {
                     .await?;
                 return Ok(None);
             }
-            self.end_sessions(&current.user_id, Some(&current.id)).await?;
+            self.end_sessions(&current.user_id, Some(&current.id), req.now).await?;
         }
         let secret = token();
         self.db
@@ -139,13 +140,17 @@ impl<D: Db, L: Live> Hub<D, L> {
         Ok(Some(cookie(COOKIE, &secret, ABSOLUTE)))
     }
 
-    /// Deletes one session, or all of a user's sessions, and closes their sockets.
-    pub(crate) async fn end_sessions(&self, user_id: &str, session_id: Option<&str>) -> Result<(), DbError> {
-        let statement = match session_id {
-            Some(id) => sql!("DELETE FROM sessions WHERE id = ?1", id),
-            None => sql!("DELETE FROM sessions WHERE user_id = ?1", user_id),
+    /// Deletes one session, or all of a user's sessions along with the codes they created to let
+    /// more devices in, and closes their sockets.
+    async fn end_sessions(&self, user_id: &str, session_id: Option<&str>, now: i64) -> Result<(), DbError> {
+        let statements = match session_id {
+            Some(id) => vec![sql!("DELETE FROM sessions WHERE id = ?1", id)],
+            None => vec![
+                sql!("DELETE FROM sessions WHERE user_id = ?1", user_id),
+                void_access_codes(user_id, now),
+            ],
         };
-        self.db.execute(vec![statement]).await?;
+        self.db.execute(statements).await?;
         self.revoke_user(user_id, session_id).await
     }
 
@@ -178,7 +183,8 @@ impl<D: Db, L: Live> Hub<D, L> {
     }
 
     pub(crate) async fn logout(&self, req: &Request, session: &Session, everywhere: bool) -> ApiResult {
-        self.end_sessions(&session.user_id, (!everywhere).then_some(session.id.as_str())).await?;
+        let only = (!everywhere).then_some(session.id.as_str());
+        self.end_sessions(&session.user_id, only, req.now).await?;
         self.record(req.now, Some(&session.user_id), None, "sign_out", "").await;
         Ok(Response::ok().with_cookie(cookie(COOKIE, "", 0)))
     }

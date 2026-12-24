@@ -1,6 +1,6 @@
 //! Drives the engine against a real tmux server on a private socket.
 
-use std::{process::Command, time::Duration};
+use std::{ffi::OsString, os::unix::fs::PermissionsExt, process::Command, time::Duration};
 
 use protocol::{
     BrowserMessage, ErrorCode, Frame, FrameKind, HubMessage, MachineMessage, Resume, Role, ServiceMessage,
@@ -74,7 +74,12 @@ impl Server {
     }
 
     fn engine(&self, limits: Limits, max_role: Role) -> mpsc::Sender<Connection> {
+        self.engine_with("tmux".into(), limits, max_role)
+    }
+
+    fn engine_with(&self, program: OsString, limits: Limits, max_role: Role) -> mpsc::Sender<Connection> {
         let tmux = Tmux {
+            program,
             server_args: ["-f", "/dev/null", "-L", &self.socket].map(Into::into).into(),
             ..Tmux::default()
         };
@@ -391,4 +396,143 @@ async fn rejects_acknowledging_output_that_was_never_sent() {
         received += frame.payload.len();
     }
     assert!(received <= 1024, "sent {received} bytes past the window");
+}
+
+#[tokio::test]
+async fn switching_sessions_inside_tmux_is_not_reported_as_an_end() {
+    let server = Server::new("switch");
+    server.tmux(&["new-session", "-d", "-s", "other", "sh"]);
+    let mut hub = Hub::connect(&server.engine(Limits::default(), Role::Operator)).await;
+    hub.attach(1, &server.id("work-long"), None).await;
+    eventually("the client to register", || !server.tmux(&["list-clients"]).is_empty()).await;
+    let client = server.tmux(&["list-clients", "-F", "#{client_name}"]);
+    server.tmux(&["switch-client", "-c", &client, "-t", "=other"]);
+    assert_eq!(hub.event().await, (1, ServiceMessage::Detached));
+}
+
+#[tokio::test]
+async fn attaching_leaves_the_sessions_environment_alone() {
+    let server = Server::new("environment");
+    server.tmux(&["set-environment", "-t", "=work-long", "SSH_AUTH_SOCK", "/the/users/agent"]);
+    let mut hub = Hub::connect(&server.engine(Limits::default(), Role::Operator)).await;
+    let session = server.id("work-long");
+    for (channel, role) in [(1, Role::Viewer), (2, Role::Operator)] {
+        hub.attach_as(channel, role, "owner", &session, None).await;
+        eventually("the client to register", || {
+            server.tmux(&["list-clients"]).lines().count() == channel as usize
+        })
+        .await;
+        let agent = server.tmux(&["show-environment", "-t", "=work-long", "SSH_AUTH_SOCK"]);
+        assert_eq!(agent, "SSH_AUTH_SOCK=/the/users/agent", "{role:?}");
+    }
+}
+
+#[tokio::test]
+async fn input_that_does_not_fit_ends_the_terminal_instead_of_leaving_a_gap() {
+    let server = Server::new("overflow");
+    let dir = tempfile::tempdir().unwrap();
+    let received = dir.path().join("received");
+    let command = format!("stty raw -echo; touch {0}; exec cat > {0}", received.display());
+    server.tmux(&["new-session", "-d", "-s", "paste", &command]);
+    eventually("the program to start", || received.exists()).await;
+    let mut hub = Hub::connect(&server.engine(Limits::default(), Role::Operator)).await;
+    hub.attach(1, &server.id("paste"), None).await;
+
+    // Numbered, so that a missing piece shows.
+    let sent: String = (0..400_000).map(|number| format!("{number:07}x")).collect();
+    for piece in sent.as_bytes().chunks(16 * 1024) {
+        hub.input(1, std::str::from_utf8(piece).unwrap()).await;
+    }
+    let (_, ServiceMessage::Error { code: ErrorCode::InputOverflow, .. }) = hub.event().await else {
+        panic!("expected an overflow")
+    };
+    assert_eq!(hub.event().await, (1, ServiceMessage::Detached));
+    eventually("the client to go", || server.tmux(&["list-clients"]).is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let received = std::fs::read_to_string(received).unwrap();
+    assert!(sent.starts_with(&received), "{} bytes with a gap", received.len());
+}
+
+#[tokio::test]
+async fn requests_cannot_pile_up_processes() {
+    let server = Server::new("pile");
+    let dir = tempfile::tempdir().unwrap();
+    let (program, log) = (dir.path().join("tmux"), dir.path().join("log"));
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in *list-sessions*) echo x >> {}; sleep 0.5;; esac\nexec tmux \"$@\"\n",
+        log.display()
+    );
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let limits = Limits::default();
+    let allowed = limits.max_commands;
+    let mut hub = Hub::connect(&server.engine_with(program.into(), limits, Role::Operator)).await;
+    let runs = || std::fs::read_to_string(&log).unwrap_or_default().lines().count();
+
+    for channel in 1..=20 {
+        hub.send(channel, BrowserMessage::ListSessions { request_id: channel }).await;
+    }
+    for _ in 1..=20 {
+        let (channel, ServiceMessage::Sessions { request_id, .. }) = hub.event().await else { panic!() };
+        assert_eq!(channel, request_id);
+    }
+    assert_eq!(runs(), 2, "those who asked while one ran share the next");
+
+    let mut answered = 0;
+    for request_id in 0..50 {
+        hub.send_as(1, Role::Viewer, "guest", BrowserMessage::ListSessions { request_id }).await;
+    }
+    for _ in 0..50 {
+        match hub.event().await.1 {
+            ServiceMessage::Sessions { .. } => answered += 1,
+            ServiceMessage::Error { code: ErrorCode::Backend, .. } => {}
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    assert_eq!(answered, allowed);
+    hub.send(1, BrowserMessage::ListSessions { request_id: 1 }).await;
+    assert!(matches!(hub.event().await.1, ServiceMessage::Sessions { .. }), "the allowance comes back");
+}
+
+#[tokio::test]
+async fn attaching_again_on_a_channel_replaces_its_client() {
+    let server = Server::new("again");
+    let mut hub = Hub::connect(&server.engine(Limits::default(), Role::Operator)).await;
+    let session = server.id("work-long");
+    let mut last = hub.attach(1, &session, None).await;
+    for _ in 0..5 {
+        last = hub.attach(1, &session, None).await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    eventually("one client", || server.tmux(&["list-clients"]).lines().count() == 1).await;
+    let resume = Resume { epoch: last.epoch, offset: 0 };
+    assert!(!hub.attach(1, &session, Some(resume)).await.reset, "resuming on the same channel still works");
+}
+
+#[tokio::test]
+async fn nobody_can_push_out_the_terminals_of_others() {
+    let server = Server::new("push");
+    let limits = Limits { max_attachments: 3, max_attachments_per_principal: 2, ..Limits::default() };
+    let mut hub = Hub::connect(&server.engine(limits, Role::Operator)).await;
+    let session = server.id("work-long");
+    let first = hub.attach(1, &session, None).await;
+    hub.send(1, BrowserMessage::Detach).await;
+
+    let attach = |request_id| BrowserMessage::Attach {
+        request_id,
+        session: session.clone(),
+        size: SIZE,
+        resume: None,
+    };
+    hub.attach_as(2, Role::Viewer, "guest", &session, None).await;
+    hub.attach_as(3, Role::Viewer, "guest", &session, None).await;
+    hub.send_as(4, Role::Viewer, "guest", attach(1)).await;
+    let (2 | 3, ServiceMessage::Detached) = hub.event().await else { panic!("not the guest's own") };
+    assert!(matches!(hub.event().await, (4, ServiceMessage::Attached { .. })));
+
+    hub.send_as(5, Role::Viewer, "another", attach(1)).await;
+    assert!(matches!(hub.event().await, (5, ServiceMessage::Error { code: ErrorCode::Backend, .. })));
+
+    let resume = Resume { epoch: first.epoch, offset: 0 };
+    assert!(!hub.attach(6, &session, Some(resume)).await.reset, "the owner's terminal is still there");
 }
