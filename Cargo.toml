@@ -18,7 +18,7 @@ hub-native = { path = "crates/hub-native" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-tokio = { version = "1.54", features = ["macros", "rt-multi-thread", "sync", "time", "process", "io-util", "net", "signal", "fs"] }
+tokio = { version = "1.55", features = ["macros", "rt-multi-thread", "sync", "time", "process", "io-util", "net", "signal", "fs"] }
 tracing = "0.1"
 proptest = "1"
 tempfile = "3"

@@ -3,6 +3,6 @@
 set -eu
 tools="$(cd "$(dirname "$0")/.." && pwd)/target/tools"
 if [ ! -x "$tools/bin/worker-build" ]; then
-  cargo install --locked --root "$tools" worker-build@0.9.0
+  cargo install --locked --root "$tools" worker-build@0.10.0
 fi
 exec "$tools/bin/worker-build" --release
