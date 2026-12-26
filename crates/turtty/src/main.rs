@@ -1,8 +1,9 @@
 use std::{
+    ffi::OsString,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::ExitCode,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use clap::{Args, Parser, Subcommand};
@@ -18,10 +19,13 @@ use turtty::{
     config::Config,
     engine::{Engine, Limits},
     identity::{Identities, Identity, NewKey},
+    service::Service,
     transport,
 };
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
+
+const NOT_PAIRED: &str = "not paired with a hub yet; run `turtty pair <hub> <code>`";
 
 /// Your terminal sessions, from any browser.
 #[derive(Parser)]
@@ -55,6 +59,33 @@ enum Command {
     },
     /// Show paired hubs and check the configuration
     Status,
+    /// Run turtty in the background, starting at login
+    Service {
+        #[command(subcommand)]
+        action: ServiceAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum ServiceAction {
+    /// Install and start the service, replacing an earlier one
+    Install {
+        #[command(subcommand)]
+        run: Background,
+    },
+    /// Start the service again, for example after pairing or an upgrade
+    Restart,
+    /// Stop and remove the service; keeps keys, data and running sessions
+    Uninstall,
+}
+
+/// What the service can do.
+#[derive(Subcommand)]
+enum Background {
+    /// Serve this machine's sessions to every hub it is paired with
+    Agent,
+    /// Run a hub on this machine
+    Serve(Serve),
 }
 
 #[derive(Args)]
@@ -103,8 +134,8 @@ async fn run(cli: Cli) -> Result<(), Error> {
                     user, or pass --allow-root"
             .into());
     }
-    let config_dir = match cli.config_dir {
-        Some(dir) => dir,
+    let config_dir = match &cli.config_dir {
+        Some(dir) => dir.clone(),
         None => home()?.join(".config/turtty"),
     };
     let identities = Identities::new(&config_dir);
@@ -118,11 +149,94 @@ async fn run(cli: Cli) -> Result<(), Error> {
         }
         Command::Unpair { hub } => {
             identities.remove(&normalize_hub(&hub)?)?;
-            println!("Forgot {hub}. Restart the service, and remove the machine in the web app too.");
+            println!(
+                "Forgot {hub}. Run `turtty service restart`, and remove the machine in the web app too."
+            );
             Ok(())
         }
         Command::SetupCode { data_dir } => setup_code(data_dir).await,
         Command::Status => status(&identities, &config_path),
+        Command::Service { action } => {
+            if nix::unistd::geteuid().is_root() {
+                return Err("install the service as the user whose sessions you want to reach".into());
+            }
+            match action {
+                ServiceAction::Install { run } => {
+                    Config::load(&config_path)?;
+                    if matches!(run, Background::Agent) && identities.all()?.is_empty() {
+                        return Err(NOT_PAIRED.into());
+                    }
+                    install(cli.config_dir, run)
+                }
+                ServiceAction::Restart => {
+                    Service::new()?.restart()?;
+                    println!("Restarted.");
+                    Ok(())
+                }
+                ServiceAction::Uninstall => {
+                    Service::new()?.uninstall()?;
+                    println!("Removed the service. The program, keys, data and running sessions remain.");
+                    Ok(())
+                }
+            }
+        }
+    }
+}
+
+fn install(config_dir: Option<PathBuf>, run: Background) -> Result<(), Error> {
+    let service = Service::new()?;
+    let mut setup_link = None;
+    let mut arguments = Vec::new();
+    if let Some(dir) = config_dir {
+        arguments.extend(["--config-dir".into(), absolute(&dir)?]);
+    }
+    match run {
+        Background::Agent => arguments.push("agent".into()),
+        Background::Serve(options) => {
+            let link = std::path::absolute(database(options.data_dir.clone())?.with_file_name("setup-link"))?;
+            setup_link = Some((modified(&link), link));
+            arguments.extend(options.arguments()?);
+        }
+    }
+    let program = service.install(arguments)?;
+    println!("Running {}, now and at every login. Log: {}", program.display(), service.log_hint());
+    if let Some((before, link)) = setup_link
+        && modified(&link) != before
+    {
+        println!("To create the owner account, open the link in {}", link.display());
+    }
+    if service.stops_at_logout() {
+        println!("It stops when you log out. To keep it running: loginctl enable-linger");
+    }
+    Ok(())
+}
+
+fn modified(file: &Path) -> Option<SystemTime> {
+    std::fs::metadata(file).and_then(|file| file.modified()).ok()
+}
+
+/// A service does not start in the folder it was installed from.
+fn absolute(path: &Path) -> Result<OsString, Error> {
+    Ok(std::path::absolute(path)?.into())
+}
+
+impl Serve {
+    /// The same options as arguments, including those that came from the environment.
+    fn arguments(self) -> Result<Vec<OsString>, Error> {
+        let Self { public_url, listen, data_dir, tls_cert, tls_key, behind_proxy, hub_only } = self;
+        let mut arguments: Vec<OsString> =
+            ["serve", "--public-url", &public_url, "--listen", &listen.to_string()].map(Into::into).into();
+        for (name, path) in [("--data-dir", data_dir), ("--tls-cert", tls_cert), ("--tls-key", tls_key)] {
+            if let Some(path) = path {
+                arguments.extend([name.into(), absolute(&path)?]);
+            }
+        }
+        for (name, set) in [("--behind-proxy", behind_proxy), ("--hub-only", hub_only)] {
+            if set {
+                arguments.push(name.into());
+            }
+        }
+        Ok(arguments)
     }
 }
 
@@ -141,7 +255,7 @@ fn database(data_dir: Option<PathBuf>) -> Result<PathBuf, Error> {
 async fn agent(identities: &Identities, config: Config) -> Result<(), Error> {
     let paired = identities.all()?;
     if paired.is_empty() {
-        return Err("not paired with a hub yet; run `turtty pair <hub> <code>`".into());
+        return Err(NOT_PAIRED.into());
     }
     let mut tasks = JoinSet::new();
     let mut locks = Vec::new();
@@ -361,7 +475,8 @@ async fn pair(identities: &Identities, hub: &str, code: &str) -> Result<(), Erro
         return Err(format!("that hub calls itself {}; pair using that address", paired.hub).into());
     }
     identities.add(&key.into_identity(paired.hub, paired.machine_id))?;
-    println!("Paired with {hub}. Start `turtty agent`, or restart the service if it is running.");
+    println!("Paired with {hub}.");
+    println!("Now run `turtty service install agent`, or `turtty service restart` if it is installed.");
     Ok(())
 }
 
@@ -422,6 +537,28 @@ mod tests {
         ] {
             assert_eq!(local_url(listen.parse().unwrap()), url);
         }
+    }
+
+    #[test]
+    fn a_service_gets_the_same_options() {
+        let given = [
+            "turtty",
+            "serve",
+            "--public-url",
+            "https://a",
+            "--listen",
+            "[::1]:1",
+            "--data-dir",
+            "/d",
+            "--tls-cert",
+            "/c",
+            "--tls-key",
+            "/k",
+            "--behind-proxy",
+            "--hub-only",
+        ];
+        let Command::Serve(options) = Cli::parse_from(given).command else { panic!() };
+        assert_eq!(options.arguments().unwrap(), given[1..]);
     }
 
     #[test]

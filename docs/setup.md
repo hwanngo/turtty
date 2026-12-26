@@ -2,6 +2,14 @@
 
 One hub serves many machines. Set up the hub first, create your account, then add machines.
 
+The hub machine and every machine you want to reach need the `turtty` program. The Cloudflare hub and the container do not. From the source:
+
+```sh
+just install
+```
+
+This puts it in `~/.local/bin`. If your shell does not find it, add that folder to your `PATH`.
+
 ## 1. The hub
 
 Passkeys are bound to the hub's address. Pick a name you will keep: after a change, everyone has to register again.
@@ -25,7 +33,7 @@ To use your own domain, set `PUBLIC_URL` in `crates/hub-worker/wrangler.toml` an
 Let Tailscale provide the HTTPS certificate and pass requests on to the hub:
 
 ```sh
-just install-service serve --public-url https://studio.your-tailnet.ts.net
+turtty service install serve --public-url https://studio.your-tailnet.ts.net
 tailscale serve --bg 7681
 ```
 
@@ -40,7 +48,7 @@ cat ~/.local/share/turtty/setup-link
 For ZeroTier or any other private network, use a DNS name that points at the machine and a certificate for it:
 
 ```sh
-just install-service serve --public-url https://hub.example.com:7681 \
+turtty service install serve --public-url https://hub.example.com:7681 \
     --listen 0.0.0.0:7681 --tls-cert /path/fullchain.pem --tls-key /path/privkey.pem
 ```
 
@@ -52,7 +60,7 @@ The image contains only the hub. Machines run the service themselves.
 
 ```sh
 just docker
-docker run -d --name turtty -p 127.0.0.1:7681:7681 -v turtty:/data \
+docker run -d --name turtty --restart unless-stopped -p 127.0.0.1:7681:7681 -v turtty:/data \
     -e TURTTY_PUBLIC_URL=https://hub.example.com turtty
 docker exec turtty turtty setup-code
 ```
@@ -65,12 +73,14 @@ In the web app choose **Add a machine**. On the machine, run the command it show
 
 ```sh
 turtty pair https://hub.example.com <code>
-just install-service agent
+turtty service install agent
 ```
 
 Run the service as the user whose sessions you want to reach. It refuses to run as root, because every operator would then be root.
 
-A machine can be paired with several hubs. Each gets its own key in `~/.config/turtty/hubs/`. Restart the service after pairing or unpairing. `turtty status` shows what is configured.
+A machine can be paired with several hubs. Each gets its own key in `~/.config/turtty/hubs/`. Run `turtty service restart` after pairing or unpairing. `turtty status` shows what is configured.
+
+`turtty service install` uses launchd on macOS and systemd on Linux. It can be repeated to change the options, and takes `HOME`, `PATH`, `LANG` and `TURTTY_LOG` from the shell it runs in. Without either, start `turtty agent` or `turtty serve` in your own way.
 
 On Linux, user services stop when you log out unless you run `loginctl enable-linger` once.
 
@@ -86,7 +96,7 @@ Links work once. Device links last 10 minutes, invitations 3 days.
 
 ## Upgrade
 
-- **Direct hub or machine:** pull the new version and repeat `just install-service ...` with the same arguments. Sessions keep running, and browsers reconnect by themselves. Before it changes the database format, the hub writes a copy next to `hub.sqlite`.
+- **Direct hub or machine:** pull the new version, then `just install` and `turtty service restart`. Sessions keep running, and browsers reconnect by themselves. Before it changes the database format, the hub writes a copy next to `hub.sqlite`.
 - **Cloudflare:** `just deploy`.
 
 Upgrade the hub before the machines.
@@ -116,7 +126,7 @@ Everything since the backup is lost, including removals: check afterwards that n
   cd ~/.local/share/turtty
   mv hub.sqlite hub.sqlite.old && rm -f hub.sqlite-wal hub.sqlite-shm
   install -m 600 /path/backup.sqlite hub.sqlite
-  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.turtty.plist   # Linux: systemctl --user start turtty
+  turtty service restart
   ```
 - **Container:** this empties the volume first.
 
@@ -138,10 +148,11 @@ Both add a passkey to the owner's account and sign out all of the owner's browse
 
 ## Uninstall
 
-`just uninstall-service` stops and removes the service and its program. tmux sessions keep running, also those started from the browser. What remains is yours to delete:
+`turtty service uninstall` stops and removes the service. tmux sessions keep running, also those started from the browser. What remains is yours to delete:
 
 | | Where |
 | --- | --- |
+| The program | `~/.local/bin/turtty` |
 | Settings and machine keys | `~/.config/turtty` |
 | The direct hub's accounts and its backups | `~/.local/share/turtty` |
 | Log on macOS | `~/Library/Logs/turtty.log` |
@@ -163,4 +174,4 @@ People's passkeys stay in their password managers, where they can delete them.
 | `another turtty process is already serving` | The service is already running |
 | Session list is empty | The service runs as another user, or your tmux uses a custom socket: see [`socket_name`](compatibility.md#tmux) |
 
-Set `TURTTY_LOG=debug` for more detail.
+Set `TURTTY_LOG=debug` for more detail; for the service, repeat `turtty service install ...` with it set.

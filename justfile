@@ -66,13 +66,11 @@ fmt:
 # Everything a change has to pass
 check: setup web lint test test-e2e
 
-# Install as a service that starts at login: `just install-service agent` or `just install-service serve --public-url https://...`
-install-service +args: build
-    scripts/install-service {{ args }}
-
-# Stop and remove the service; keeps keys, data and running sessions
-uninstall-service:
-    scripts/uninstall-service
+# Build turtty and put it in ~/.local/bin; then see `turtty service --help`
+install: build
+    mkdir -p ~/.local/bin
+    install -m 755 target/release/turtty ~/.local/bin/turtty.new
+    mv -f ~/.local/bin/turtty.new ~/.local/bin/turtty
 
 # Build the container image of the direct hub
 docker tag="turtty:latest":

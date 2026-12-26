@@ -6,4 +6,5 @@ pub mod engine;
 pub mod identity;
 mod pty;
 mod replay;
+pub mod service;
 pub mod transport;

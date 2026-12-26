@@ -5,7 +5,7 @@
 First version.
 
 - Hub on Cloudflare, or as a single binary with SQLite
-- Service for Linux and macOS that connects out to one or more hubs
+- Service for Linux and macOS that connects out to one or more hubs, set up with `turtty service install`
 - tmux and herdr sessions in the browser, continuing without lost output after an interruption
 - Passkeys, additional devices, and recovery of the owner's account
 - Sharing a machine to watch or to control, with invitations that can be cancelled

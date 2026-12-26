@@ -121,7 +121,8 @@ test("stays usable on every device with much to show", async ({ owner, hub }) =>
   remote.kill();
   await expect(owner.getByRole("navigation").getByRole("img", { name: "Offline" })).toHaveCount(1);
   const links = owner.getByRole("navigation").getByRole("link", { name: /project-/ });
-  await expect(links).toHaveCount(24);
+  // Sessions made outside the browser show up when the list is next refreshed, every 10 seconds.
+  await expect(links).toHaveCount(24, { timeout: 12_000 });
   const open = await links.evaluateAll((all) =>
     all.slice(0, 10).map((link) => {
       const [, , machine, session] = (link.getAttribute("href") ?? "").split("/").map(decodeURIComponent);

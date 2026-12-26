@@ -78,7 +78,7 @@ export function AddMachine({ machines, onClose }: { machines: Machine[]; onClose
           <p className="text-sm">{t.runWithin}</p>
           <CopyText label={t.copyCommand} text={`turtty pair ${location.origin} ${code.code}`} />
           <p className="text-sm">{t.startService}</p>
-          <CopyText label={t.copyCommand} text="turtty agent" />
+          <CopyText label={t.copyCommand} text="turtty service install agent" />
           <p className="text-sm text-soft">
             {t.pairWarning}
           </p>
