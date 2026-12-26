@@ -64,6 +64,7 @@ test("shares a machine for watching, then takes access away", async ({ owner, br
   await owner.getByRole("button", { name: "Create an invitation link" }).click();
   const link = await owner.locator("dialog code").innerText();
   await owner.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(owner.getByText("Invitation link, not used yet")).toBeVisible();
 
   const context = await browser.newContext();
   const guest = await withPasskeys(context);
@@ -79,12 +80,31 @@ test("shares a machine for watching, then takes access away", async ({ owner, br
 
   await owner.reload();
   await expect(owner.getByText("Guest", { exact: true })).toBeVisible();
+  await expect(owner.getByText("Invitation link, not used yet")).toHaveCount(0);
   await owner.getByRole("button", { name: "Remove Guest" }).click();
   await owner.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(guest.getByText("Machine not found")).toBeVisible({ timeout: 10_000 });
   await owner.getByRole("navigation").getByRole("link", { name: "shared" }).click();
   await expect(rows(owner)).toContainText("secret");
   await expect(rows(owner)).not.toContainText("intruder");
+  await context.close();
+});
+
+test("withdraws an invitation before it is used", async ({ owner, browser }) => {
+  await owner.getByRole("navigation").getByRole("link", { name: /^Online/ }).click();
+  await owner.getByRole("button", { name: "Share", exact: true }).click();
+  await owner.getByText("Operator", { exact: true }).click();
+  await owner.getByRole("button", { name: "Create an invitation link" }).click();
+  const link = await owner.locator("dialog code").innerText();
+  await owner.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(owner.getByText("Operator · Expires in 3 days")).toBeVisible();
+  await owner.getByRole("button", { name: "Cancel invitation" }).click();
+  await expect(owner.getByText("Invitation link, not used yet")).toHaveCount(0);
+
+  const context = await browser.newContext();
+  const stranger = await context.newPage();
+  await stranger.goto(link);
+  await expect(stranger.getByText("That code is wrong, used or expired.")).toBeVisible();
   await context.close();
 });
 

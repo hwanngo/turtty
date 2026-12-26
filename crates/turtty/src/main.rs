@@ -164,7 +164,20 @@ fn connect(identity: Identity, address: String, config: &Config) -> impl Future<
     }
 }
 
+/// Every connection needs a file descriptor, and launchd allows a service only 256.
+fn allow_many_connections() {
+    use nix::sys::resource::{Resource, getrlimit, setrlimit};
+    const WANTED: u64 = 8192;
+    let raised = getrlimit(Resource::RLIMIT_NOFILE).and_then(|(soft, hard)| {
+        if soft >= WANTED { Ok(()) } else { setrlimit(Resource::RLIMIT_NOFILE, WANTED.min(hard), hard) }
+    });
+    if let Err(error) = raised {
+        tracing::warn!(%error, "could not raise the limit on open files");
+    }
+}
+
 async fn serve(options: Serve, identities: &Identities, config: Config) -> Result<(), Error> {
+    allow_many_connections();
     let tls = options.tls_cert.zip(options.tls_key).map(|(certificate, key)| Tls { certificate, key });
     let secure = tls.is_some();
     let database = database(options.data_dir)?;

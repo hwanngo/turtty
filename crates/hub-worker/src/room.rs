@@ -19,10 +19,6 @@ use crate::{
     rooms::{CLIENT, GRANT, ORIGIN},
 };
 
-/// Connections that have not proved to be the machine yet. Beyond a limit the oldest is closed. A
-/// genuine one needs only a moment, so strangers would have to open this many within it.
-const MAX_PENDING: usize = 100;
-const MAX_PENDING_PER_CLIENT: usize = 10;
 /// Machines ping every 25 seconds, so this allows two misses.
 const SILENCE: i64 = 70;
 const CHECK_EVERY: Duration = Duration::from_secs(60);
@@ -50,14 +46,18 @@ enum Peer {
         grant: Grant,
         origin: String,
     },
+    /// A browser told to close before it took all its output, which stays in memory until it does.
+    Leaving {
+        user_id: String,
+    },
     /// Told to close; whatever it still sends is ignored.
     Closed,
 }
 
 /// Relays between one machine and its browsers.
 ///
-/// Browsers cannot pile up unsent output here: a machine sends each of them at most 256 KiB
-/// before it waits for an acknowledgement.
+/// A machine sends each browser at most 256 KiB before it waits for an acknowledgement. A browser
+/// that acknowledges what it never read is closed once twice as much is waiting for it.
 #[durable_object]
 pub struct Room {
     state: State,
@@ -106,7 +106,7 @@ impl DurableObject for Room {
                 self.relay_browser(&socket, channel, &grant, message);
                 self.recheck(&socket, channel, grant, &origin).await;
             }
-            Peer::Authenticating | Peer::Closed => {}
+            Peer::Authenticating | Peer::Leaving { .. } | Peer::Closed => {}
         }
         Ok(())
     }
@@ -147,7 +147,11 @@ fn send(socket: &WebSocket, text: &str) {
 }
 
 fn end(socket: &WebSocket, code: u16) {
-    let _ = socket.serialize_attachment(Peer::Closed);
+    let left = match peer(socket) {
+        Peer::Browser { grant, .. } => Peer::Leaving { user_id: grant.user_id },
+        _ => Peer::Closed,
+    };
+    let _ = socket.serialize_attachment(left);
     let _ = socket.close(Some(code), Some(""));
 }
 
@@ -247,7 +251,14 @@ impl Room {
                 break grant;
             }
         };
-        if !relay::has_place(self.browsers().map(|(_, _, open)| open.user_id), &grant.user_id) {
+        // Someone who comes back again and again without reading must not leave more behind each time.
+        let sockets = self.state.get_websockets_with_tag(BROWSER);
+        let users = sockets.iter().filter_map(|socket| match peer(socket) {
+            Peer::Browser { grant, .. } => Some(grant.user_id),
+            Peer::Leaving { user_id } if Self::waiting(socket) > 0 => Some(user_id),
+            _ => None,
+        });
+        if !relay::has_place(users, &grant.user_id) {
             return Response::error("too many connections", 429);
         }
         let channel = loop {
@@ -271,13 +282,9 @@ impl Room {
             Peer::Pending { client, .. } => Some((socket, client)),
             _ => None,
         });
-        let (own, others): (Vec<_>, Vec<_>) = pending.partition(|(_, from)| *from == client);
-        if own.len() >= MAX_PENDING_PER_CLIENT {
-            end(own[0].0, close::PROTOCOL);
-        } else if own.len() + others.len() >= MAX_PENDING
-            && let Some((oldest, _)) = others.first().or(own.first())
-        {
-            end(oldest, close::PROTOCOL);
+        let (waiting, clients): (Vec<_>, Vec<_>) = pending.unzip();
+        if let Some(oldest) = relay::crowded_out(&clients, &client) {
+            end(waiting[oldest], close::PROTOCOL);
         }
         let challenge = MachineChallenge::new(now());
         let hello = relay::encode(&HubMessage::Challenge { nonce: challenge.nonce.clone() });
@@ -349,6 +356,9 @@ impl Room {
         match bytes {
             Some(bytes) => drop(socket.send_with_bytes(bytes)),
             None => send(&socket, &text),
+        }
+        if Self::waiting(&socket) > 2 * relay::MAX_QUEUED {
+            return self.browser_left(&socket, channel, &grant, close::TOO_SLOW);
         }
         self.recheck(&socket, channel, grant, &origin).await;
     }
@@ -445,7 +455,9 @@ impl Room {
                     hub.machine_seen(&self.state.id().name().unwrap_or_default(), now()).await;
                 }
             }
-            Peer::Pending { .. } | Peer::Authenticating | Peer::Closed => end(socket, code),
+            Peer::Pending { .. } | Peer::Authenticating | Peer::Leaving { .. } | Peer::Closed => {
+                end(socket, code);
+            }
         }
     }
 

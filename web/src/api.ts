@@ -47,6 +47,14 @@ export interface AuditEntry {
   user: string | null;
   machine: string | null;
 }
+export interface Invite {
+  id: string;
+  /** Null for an invitation to the hub alone. */
+  machine_id: string | null;
+  role: Role | null;
+  created_at: number;
+  expires_at: number;
+}
 export interface CodeDetails {
   kind: "setup" | "device" | "invite" | "pair";
   inviter?: string;
@@ -174,6 +182,8 @@ export const api = {
     verified(() => request<NewCode>("POST", "codes", body)),
   inspect: (code: string) => request<CodeDetails>("POST", "invites/inspect", { code }),
   acceptInvite: (code: string) => request("POST", "invites/accept", { code }),
+  invites: () => request<Invite[]>("GET", "invites"),
+  cancelInvite: (invite: string) => request("DELETE", `invites/${id(invite)}`),
   users: () => request<Account[]>("GET", "users"),
   removeUser: (user: string) => verified(() => request("DELETE", `users/${id(user)}`)),
   audit: () => request<AuditEntry[]>("GET", "audit"),

@@ -17,5 +17,5 @@ async fn direct_hub_passes_the_shared_suite() {
     .unwrap();
     let code = server.first_setup_code().await.unwrap().expect("a new hub has no owner");
     tokio::spawn(server.run(std::future::pending()));
-    conformance::run(&origin, &code).await;
+    conformance::run(&origin, &code, conformance::Unread::Discarded).await;
 }

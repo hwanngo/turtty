@@ -109,10 +109,32 @@ struct Room {
     browsers: HashMap<u32, Browser>,
 }
 
+/// A connection that still has to prove it is `machine_id`.
+struct Waiting {
+    id: u64,
+    machine_id: String,
+    client: String,
+    peer: Peer,
+}
+
+/// Counts as waiting until it is dropped.
+pub struct WaitingPlace {
+    id: u64,
+    rooms: Rooms,
+}
+
+impl Drop for WaitingPlace {
+    fn drop(&mut self) {
+        self.rooms.lock_waiting().retain(|waiting| waiting.id != self.id);
+    }
+}
+
 /// Every live socket, grouped by machine.
 #[derive(Clone, Default)]
 pub struct Rooms {
     rooms: Arc<Mutex<HashMap<String, Room>>>,
+    /// Oldest first.
+    waiting: Arc<Mutex<Vec<Waiting>>>,
     next_channel: Arc<AtomicU32>,
     next_generation: Arc<AtomicU64>,
 }
@@ -120,6 +142,24 @@ pub struct Rooms {
 impl Rooms {
     fn lock(&self) -> MutexGuard<'_, HashMap<String, Room>> {
         self.rooms.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn lock_waiting(&self) -> MutexGuard<'_, Vec<Waiting>> {
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Notes a connection that has not authenticated, and closes an older one if there are too many.
+    pub fn machine_waits(&self, machine_id: &str, client: String, peer: Peer) -> WaitingPlace {
+        let id = self.next_generation.fetch_add(1, Ordering::Relaxed);
+        let mut waiting = self.lock_waiting();
+        let same = waiting.iter().enumerate().filter(|(_, other)| other.machine_id == machine_id);
+        let (places, clients): (Vec<_>, Vec<_>) = same.map(|(place, other)| (place, &other.client)).unzip();
+        if let Some(oldest) = relay::crowded_out(&clients, &client) {
+            let oldest = waiting.remove(places[oldest]);
+            oldest.peer.close(close::PROTOCOL);
+        }
+        waiting.push(Waiting { id, machine_id: machine_id.to_owned(), client, peer });
+        WaitingPlace { id, rooms: self.clone() }
     }
 
     /// Makes `peer` the machine's connection, replacing any older one.

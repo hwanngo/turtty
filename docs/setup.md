@@ -94,9 +94,39 @@ Upgrade the hub before the machines.
 ## Back up
 
 - **Direct:** `sqlite3 ~/.local/share/turtty/hub.sqlite ".backup backup.sqlite"` is safe while the hub runs. Do not copy the file on its own.
-- **Cloudflare:** D1 keeps a history you can restore with `wrangler d1 time-travel`.
+- **Container:** stop it and copy the volume:
 
-The database holds accounts, public keys and hashed secrets, but no terminal contents.
+  ```sh
+  docker stop turtty
+  docker run --rm -v turtty:/data:ro -v "$PWD":/backup alpine tar -C /data -czf /backup/turtty.tar.gz .
+  docker start turtty
+  ```
+- **Cloudflare:** nothing to do. D1 keeps a history of 7 days on the free plan and 30 days on the paid one.
+
+The database holds accounts, public keys and hashed secrets, but no terminal contents. A machine's own keys are in `~/.config/turtty`; without a backup of them, pair the machine again.
+
+### Restore
+
+Everything since the backup is lost, including removals: check afterwards that nobody has access who should not.
+
+- **Direct:** stop the service, replace the database and start again. The two files beside it belong to the old database.
+
+  ```sh
+  launchctl bootout gui/$(id -u)/dev.turtty        # Linux: systemctl --user stop turtty
+  cd ~/.local/share/turtty
+  mv hub.sqlite hub.sqlite.old && rm -f hub.sqlite-wal hub.sqlite-shm
+  install -m 600 /path/backup.sqlite hub.sqlite
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.turtty.plist   # Linux: systemctl --user start turtty
+  ```
+- **Container:** this empties the volume first.
+
+  ```sh
+  docker stop turtty
+  docker run --rm -v turtty:/data -v "$PWD":/backup:ro alpine \
+      sh -c 'gzip -t /backup/turtty.tar.gz && find /data -mindepth 1 -delete && tar -C /data -xzf /backup/turtty.tar.gz'
+  docker start turtty
+  ```
+- **Cloudflare:** in `crates/hub-worker`, run `pnpm exec wrangler d1 time-travel restore DB --timestamp <time>`, with a time such as `2026-12-24T18:00:00Z`.
 
 ## If you lose your passkey
 
@@ -106,12 +136,30 @@ The database holds accounts, public keys and hashed secrets, but no terminal con
 
 Both add a passkey to the owner's account and sign out all of the owner's browsers. Afterwards, remove passkeys you do not recognise in the settings.
 
+## Uninstall
+
+`just uninstall-service` stops and removes the service and its program. tmux sessions keep running, also those started from the browser. What remains is yours to delete:
+
+| | Where |
+| --- | --- |
+| Settings and machine keys | `~/.config/turtty` |
+| The direct hub's accounts and its backups | `~/.local/share/turtty` |
+| Log on macOS | `~/Library/Logs/turtty.log` |
+
+When you remove a machine, remove it in the web app too: the machine's page → Remove machine.
+
+A container goes with `docker rm -f turtty`, and its accounts with `docker volume rm turtty`.
+
+On Cloudflare, in `crates/hub-worker`, `pnpm exec wrangler delete` removes the hub, and `pnpm exec wrangler d1 delete turtty` removes its accounts. Neither can be undone.
+
+People's passkeys stay in their password managers, where they can delete them.
+
 ## Troubleshooting
 
 | Symptom | Cause |
 | --- | --- |
 | "Passkey" button fails at once | The page is not at the exact address given as `--public-url` or `PUBLIC_URL` |
-| Machine stays offline | Look at the service's log. `authentication failed` means it was removed from the hub: `turtty unpair <hub>`, then pair again |
+| Machine stays offline | Look at the service's log. `the hub does not know it` means it was removed there: `turtty unpair <hub>`, then pair again |
 | `another turtty process is already serving` | The service is already running |
 | Session list is empty | The service runs as another user, or your tmux uses a custom socket: see [`socket_name`](compatibility.md#tmux) |
 

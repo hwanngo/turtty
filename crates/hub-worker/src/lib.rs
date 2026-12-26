@@ -190,8 +190,10 @@ async fn machine_socket(req: &Request, hub: &App, machine_id: &str) -> Result<Re
         return Response::error("expected a WebSocket", 426);
     }
     // Strangers must not be able to create Durable Objects.
-    if !hub.has_machine(machine_id).await.unwrap_or(false) {
-        return Response::error("unknown machine", 404);
+    match hub.has_machine(machine_id).await {
+        Ok(true) => {}
+        Ok(false) => return Response::error("unknown machine", 404),
+        Err(_) => return Response::error("unavailable", 503),
     }
     hub.live.connect_machine(machine_id, hub.origin(), &hub_core::client_key(&client(req)?)).await
 }

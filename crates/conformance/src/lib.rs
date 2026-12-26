@@ -15,8 +15,17 @@ use serde_json::{Value, json};
 pub use client::{Browser, Encode, Machine, Socket};
 pub use passkey::{Fault, Passkey};
 
+/// What becomes of output that a disconnected browser has not read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Unread {
+    /// The hub cuts the connection and frees it.
+    Discarded,
+    /// Cloudflare keeps it until the browser reads it or goes away, so it has to count.
+    Kept,
+}
+
 /// Runs everything against a freshly created hub at `origin`.
-pub async fn run(origin: &str, setup_code: &str) {
+pub async fn run(origin: &str, setup_code: &str, unread: Unread) {
     let (mut owner, passkey) = first_owner(origin, setup_code).await;
     passkey_faults(origin, &mut owner, &passkey).await;
     request_forgery(origin, &owner).await;
@@ -27,8 +36,10 @@ pub async fn run(origin: &str, setup_code: &str) {
     replacement(&owner, &machine).await;
     handshakes(&owner, &machine).await;
     crowding(origin, &owner, &machine).await;
+    hoarding(&owner, &machine, unread).await;
     removal(&owner, &machine).await;
     headers(origin).await;
+    licenses(origin).await;
     guessing(origin).await;
 }
 
@@ -113,7 +124,7 @@ async fn pairing(origin: &str, owner: &Browser) -> Machine {
     let impostor = Machine { id: machine.id.clone(), ..Machine::unpaired(origin) };
     assert!(impostor.connect().await.is_err(), "the wrong key is refused");
     let unknown = Machine::unpaired(origin);
-    assert!(unknown.connect().await.is_err(), "an unknown machine is refused");
+    assert_eq!(unknown.connect().await.err().as_deref(), Some("404"), "an unknown machine is refused");
     let elsewhere = Machine { signs_for: "https://other-hub.example".into(), ..machine.clone() };
     assert!(elsewhere.connect().await.is_err(), "a signature for another hub is refused");
     machine
@@ -194,6 +205,12 @@ async fn sharing(origin: &str, owner: &Browser, machine: &Machine) {
     let path = format!("/ws/machines/{}", machine.id);
     let members = format!("machines/{}/members", machine.id);
     let invite = json!({ "kind": "invite", "machine_id": machine.id, "role": "viewer" });
+    let cancelled = owner.code(invite.clone()).await;
+    let (_, pending) = owner.get("invites").await;
+    assert_eq!((&pending[0]["machine_id"], &pending[0]["role"]), (&json!(machine.id), &json!("viewer")));
+    assert!(!pending.to_string().contains(&cancelled), "the list does not reveal codes");
+    let pending = format!("invites/{}", pending[0]["id"].as_str().unwrap());
+
     let code = owner.code(invite.clone()).await;
     let mut guest = Browser::new(origin);
     let (_, details) = guest.post("invites/inspect", json!({ "code": code })).await;
@@ -219,6 +236,14 @@ async fn sharing(origin: &str, owner: &Browser, machine: &Machine) {
     let (_, role, body) = service.request().await;
     let expected = (Role::Viewer, BrowserMessage::ListSessions { request_id: 2 });
     assert_eq!((role, body), expected, "nothing the viewer was refused reached the machine");
+
+    // An invitation can be withdrawn until somebody accepts it, and only by whoever sent it.
+    assert_eq!(guest.get("invites").await.1, json!([]));
+    assert_eq!(guest.delete(&pending).await.0, 404);
+    assert_eq!(owner.delete(&pending).await.0, 200);
+    assert_eq!(owner.delete(&pending).await.0, 409);
+    assert_eq!(owner.get("invites").await.1, json!([]), "accepted and cancelled ones are gone");
+    assert_eq!(guest.post("invites/accept", json!({ "code": cancelled })).await.0, 400);
 
     // Only the owner manages the machine.
     let machine_path = format!("machines/{}", machine.id);
@@ -309,6 +334,15 @@ async fn handshakes(owner: &Browser, machine: &Machine) {
     assert!(service.next_text().await.contains("welcome"), "strangers pushed out the machine");
     drop((service, strangers));
 
+    // Whoever waits longest makes room for the next.
+    let (mut oldest, _) = machine.challenge().await.unwrap();
+    let mut others = Vec::new();
+    for _ in 0..10 {
+        others.push(machine.challenge().await.unwrap());
+    }
+    assert_eq!(oldest.closed().await, close::PROTOCOL);
+    drop(others);
+
     // A machine that vanishes while its answer is checked must not stay online.
     let mut browser = owner.socket(&format!("/ws/machines/{}", machine.id)).await.unwrap();
     for _ in 0..10 {
@@ -360,6 +394,38 @@ async fn crowding(origin: &str, owner: &Browser, machine: &Machine) {
     assert_eq!(sockets[1].closed().await, close::PROTOCOL);
 }
 
+/// Someone who never reads must not make the hub hold more and more, neither by acknowledging
+/// output they did not read nor by coming back once they are disconnected.
+async fn hoarding(owner: &Browser, machine: &Machine, policy: Unread) {
+    let path = format!("/ws/machines/{}", machine.id);
+    let mut service = machine.connect().await.unwrap();
+    let payload = [b'x'; 16 * 1024];
+    let mut unread = Vec::new();
+    while let Ok(mut hoarder) = owner.socket(&path).await {
+        hoarder.send(&BrowserMessage::ListSessions { request_id: 1 }).await;
+        let (channel, ..) = service.request().await;
+        let mut sent = 0;
+        // The service would keep sending as long as the browser acknowledges.
+        while service.quiet().await {
+            service.send_frame(&output(channel, sent, &payload)).await;
+            sent += payload.len() as u64;
+            assert!(sent < 64 << 20, "the hub accepted everything");
+        }
+        assert_eq!(service.request().await, (channel, Role::Operator, BrowserMessage::Detach));
+        unread.push(hoarder);
+        if policy == Unread::Discarded {
+            return;
+        }
+        assert!(unread.len() <= 32, "the hub forgot what it still holds");
+    }
+    // Whoever reads what is left may return.
+    for mut hoarder in unread {
+        assert_eq!(hoarder.closed().await, close::TOO_SLOW);
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    owner.socket(&path).await.expect("there is a place again").message().await;
+}
+
 async fn removal(owner: &Browser, machine: &Machine) {
     let mut service = machine.connect().await.unwrap();
     let mut browser = owner.socket(&format!("/ws/machines/{}", machine.id)).await.unwrap();
@@ -392,6 +458,13 @@ async fn headers(origin: &str) {
         assert_eq!(header("x-content-type-options"), "nosniff", "{path}");
         assert_eq!(header("referrer-policy"), "no-referrer", "{path}");
     }
+}
+
+async fn licenses(origin: &str) {
+    let response = reqwest::get(format!("{origin}/licenses.txt")).await.unwrap();
+    let kind = response.headers()["content-type"].to_str().unwrap().to_lowercase();
+    assert_eq!(kind.replace(' ', ""), "text/plain;charset=utf-8");
+    assert!(response.text().await.unwrap().contains("SIL OPEN FONT LICENSE"));
 }
 
 /// Runs last, because it exhausts this address's allowance.

@@ -6,6 +6,7 @@ import { go } from "../route";
 import { OperatorWarning, RoleSelect, ShareMachine } from "./Dialogs";
 import { List, Page, Row, Section } from "./Page";
 import { Avatar, Button, Confirm, Dialog, Field, Icon, Problem, StatusDot, When, useAction } from "./kit";
+import { PendingInvites } from "./PendingInvites";
 import { useLoad } from "./useLoad";
 
 export function MachinePage({ machine, me, onChanged }: { machine: Machine; me: string; onChanged: () => void }) {
@@ -71,14 +72,19 @@ function OwnerTools({ machine, onChanged }: { machine: Machine; onChanged: () =>
   const t = useT();
   const load = useCallback(() => api.members(machine.id), [machine.id]);
   const { data: members, error, reload } = useLoad(load);
+  const invites = useLoad(api.invites);
   const [dialog, setDialog] = useState<"share" | "rename" | "remove" | null>(null);
   const [changing, setChanging] = useState<Member | null>(null);
   const [removing, setRemoving] = useState<Member | null>(null);
+  const refresh = () => {
+    reload();
+    invites.reload();
+  };
   const close = () => {
     setDialog(null);
     setChanging(null);
     setRemoving(null);
-    reload();
+    refresh();
   };
   return (
     <>
@@ -90,7 +96,7 @@ function OwnerTools({ machine, onChanged }: { machine: Machine; onChanged: () =>
           </Button>
         }
       >
-        <Problem>{error}</Problem>
+        <Problem>{error ?? invites.error}</Problem>
         {members?.length === 0 && <p className="text-sm text-soft">{t.onlyYou}</p>}
         <List>
           {members?.map((member) => (
@@ -106,6 +112,10 @@ function OwnerTools({ machine, onChanged }: { machine: Machine; onChanged: () =>
             </Row>
           ))}
         </List>
+        <PendingInvites
+          invites={invites.data?.filter((invite) => invite.machine_id === machine.id) ?? []}
+          onChanged={refresh}
+        />
       </Section>
       <Section title={t.machine}>
         <div className="flex flex-wrap gap-2">

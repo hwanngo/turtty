@@ -8,7 +8,7 @@ use axum::{
     Router,
     body::{Body, Bytes},
     extract::{
-        ConnectInfo, DefaultBodyLimit, Path, State, WebSocketUpgrade,
+        ConnectInfo, DefaultBodyLimit, Path, Request, State, WebSocketUpgrade,
         ws::{CloseFrame, Message, WebSocket},
     },
     http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
@@ -28,6 +28,7 @@ use crate::{
 pub type App = Arc<Hub<Sqlite, Rooms>>;
 
 const MAX_BODY: usize = 64 * 1024;
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Both kinds of peer ping every 25 seconds, so this allows two misses.
 const SILENCE: Duration = Duration::from_secs(70);
 
@@ -48,6 +49,7 @@ pub fn router(hub: App) -> Router {
         .route("/ws/agent/{id}", get(machine_socket))
         .fallback(get(asset))
         .layer(DefaultBodyLimit::max(MAX_BODY))
+        .layer(axum::middleware::from_fn(give_up))
         .layer(axum::middleware::map_response(move |mut response: Response| {
             let headers = response.headers_mut();
             headers.insert(header::CONTENT_SECURITY_POLICY, csp.clone());
@@ -63,6 +65,14 @@ pub fn router(hub: App) -> Router {
             std::future::ready(response)
         }))
         .with_state(hub)
+}
+
+/// Ends requests whose body never arrives. A WebSocket's request is over once it is accepted.
+async fn give_up(request: Request, next: axum::middleware::Next) -> Response {
+    match tokio::time::timeout(REQUEST_TIMEOUT, next.run(request)).await {
+        Ok(response) => response,
+        Err(_) => StatusCode::REQUEST_TIMEOUT.into_response(),
+    }
 }
 
 pub fn now() -> i64 {
@@ -134,9 +144,11 @@ async fn asset(uri: Uri) -> Response {
         return (StatusCode::NOT_FOUND, "not found").into_response();
     };
     let cache = if path.starts_with("assets/") { "public, max-age=31536000, immutable" } else { "no-cache" };
-    let kind = mime_guess::from_path(path).first_or_octet_stream();
-    let headers =
-        [(header::CONTENT_TYPE, kind.as_ref().to_owned()), (header::CACHE_CONTROL, cache.to_owned())];
+    let mut kind = mime_guess::from_path(path).first_or_octet_stream().to_string();
+    if kind.starts_with("text/") {
+        kind.push_str("; charset=utf-8");
+    }
+    let headers = [(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, cache.to_owned())];
     (headers, Body::from(file.data.into_owned())).into_response()
 }
 
@@ -153,7 +165,9 @@ async fn browser_socket(
         Ok(grant) => {
             // Room for the largest input frame; text has a lower limit.
             let largest = protocol::HEADER_LEN + protocol::MAX_PAYLOAD;
-            upgrade.max_message_size(largest).on_upgrade(move |socket| browser(hub, grant, socket))
+            // Without its own limit, a frame is buffered whole before the message is measured.
+            let upgrade = upgrade.max_message_size(largest).max_frame_size(largest);
+            upgrade.on_upgrade(move |socket| browser(hub, grant, socket))
         }
         Err(error) => respond(error.into()),
     }
@@ -161,10 +175,20 @@ async fn browser_socket(
 
 async fn machine_socket(
     State(hub): State<App>,
+    ConnectInfo(client): ConnectInfo<SocketAddr>,
     Path(machine_id): Path<String>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    upgrade.max_message_size(relay::MAX_TEXT).on_upgrade(move |socket| machine(hub, machine_id, socket))
+    match hub.has_machine(&machine_id).await {
+        Ok(true) => {}
+        Ok(false) => return (StatusCode::NOT_FOUND, "unknown machine").into_response(),
+        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+    let client = hub_core::client_key(&client.ip().to_string());
+    upgrade
+        .max_message_size(relay::MAX_TEXT)
+        .max_frame_size(relay::MAX_TEXT)
+        .on_upgrade(move |socket| machine(hub, machine_id, client, socket))
 }
 
 /// What the socket's owner should do next.
@@ -270,13 +294,19 @@ async fn recheck(hub: App, mut grant: Grant, peer: Peer) {
     }
 }
 
-async fn machine(hub: App, machine_id: String, mut socket: WebSocket) {
+async fn machine(hub: App, machine_id: String, client: String, mut socket: WebSocket) {
+    let (peer, mut outbox) = Peer::new();
+    let waiting = hub.live.machine_waits(&machine_id, client, peer.clone());
     let challenge = MachineChallenge::new(now());
     let hello = relay::encode(&HubMessage::Challenge { nonce: challenge.nonce.clone() });
     if socket.send(Message::Text(hello.into())).await.is_err() {
         return;
     }
-    let answer = tokio::time::timeout(Duration::from_secs(10), socket.recv()).await;
+    let answer = tokio::select! {
+        answer = tokio::time::timeout(Duration::from_secs(10), socket.recv()) => answer,
+        code = closed(&mut outbox.close) => return end(&mut socket, code).await,
+    };
+    drop(waiting);
     let Ok(Some(Ok(Message::Text(answer)))) = answer else { return };
     let verdict = match serde_json::from_str(&answer) {
         Ok(answer) => hub.authenticate_machine(&machine_id, challenge, &answer, now()).await,
@@ -291,7 +321,6 @@ async fn machine(hub: App, machine_id: String, mut socket: WebSocket) {
             return end(&mut socket, close::PROTOCOL).await;
         }
     };
-    let (peer, mut outbox) = Peer::new();
     peer.send(Message::Text(relay::encode(&HubMessage::Welcome { version }).into()));
     let rooms = hub.live.clone();
     let generation = rooms.machine_joined(&machine_id, peer);

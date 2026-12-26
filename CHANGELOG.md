@@ -1,0 +1,12 @@
+# Changelog
+
+## 0.1.0 (not released)
+
+First version.
+
+- Hub on Cloudflare, or as a single binary with SQLite
+- Service for Linux and macOS that connects out to one or more hubs
+- tmux and herdr sessions in the browser, continuing without lost output after an interruption
+- Passkeys, additional devices, and recovery of the owner's account
+- Sharing a machine to watch or to control, with invitations that can be cancelled
+- Phones, tablets and desktops, in English and Vietnamese

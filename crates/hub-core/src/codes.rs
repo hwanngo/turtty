@@ -67,11 +67,11 @@ impl Code {
     }
 }
 
-/// Voids the unused codes a stolen browser could have left behind to return with.
+/// Voids the unused codes and invitations a stolen browser could have left behind to return with.
 pub(crate) fn void_access_codes(user_id: &str, now: i64) -> Statement {
     sql!(
         "UPDATE codes SET consumed_at = ?1
-         WHERE user_id = ?2 AND kind IN ('device', 'pair') AND consumed_at IS NULL",
+         WHERE user_id = ?2 AND consumed_at IS NULL",
         now,
         user_id
     )

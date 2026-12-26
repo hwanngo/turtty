@@ -84,6 +84,9 @@ export const vi: Dictionary = {
     "Gửi liên kết này cho một người. Liên kết dùng được một lần, trong 3 ngày, và cho phép họ tạo tài khoản nếu chưa có.",
   theyBecome: "Quyền của họ",
   createInvite: "Tạo liên kết mời",
+  pendingInvite: "Liên kết mời, chưa được dùng",
+  expires: (when) => <>Hết hạn {when}</>,
+  cancelInvite: "Hủy lời mời",
 
   runsAs: "Chạy với quyền",
   userOnHost: (user, host) => `${user} trên ${host}`,
@@ -143,8 +146,10 @@ export const vi: Dictionary = {
   activity: "Hoạt động",
   activityDetail: "Trong 90 ngày gần nhất.",
   showAll: "Hiện tất cả",
+  licenses: "Giấy phép",
   actions: {
     add_passkey: "Đã thêm passkey",
+    cancel_invite: "Đã hủy lời mời",
     change_role: "Đã đổi quyền",
     connect: "Máy đã kết nối",
     create_code: "Đã tạo liên kết",
@@ -238,6 +243,7 @@ export const vi: Dictionary = {
     "Keep at least one passkey, or you could not sign in.": "Hãy giữ ít nhất một passkey, nếu không bạn sẽ không đăng nhập được.",
     "That code does not share a machine.": "Mã này không dùng để chia sẻ máy.",
     "That code has just been used.": "Mã này vừa được dùng.",
+    "That invitation was already used, cancelled or expired.": "Lời mời này đã được dùng, đã hủy hoặc đã hết hạn.",
     "That code is wrong, used or expired.": "Mã này sai, đã dùng hoặc đã hết hạn.",
     "That code pairs a machine; use it with `turtty pair`.": "Mã này để ghép nối máy, hãy dùng với lệnh `turtty pair`.",
     "Only part of your input arrived: the program is not reading.":

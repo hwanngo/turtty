@@ -56,6 +56,7 @@ lint:
     cd crates/hub-worker && cargo fmt --check && cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
     cd web && pnpm lint && pnpm typecheck
     scripts/check-vendored
+    scripts/build-notices --check
 
 # Format everything
 fmt:

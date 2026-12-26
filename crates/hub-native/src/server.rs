@@ -7,8 +7,13 @@ use thiserror::Error;
 
 use crate::{
     OpenError, Rooms, Sqlite,
+    connections::Limited,
     http::{App, now, router},
 };
+
+const FIRST_REQUEST: Duration = Duration::from_secs(10);
+/// Between requests on one connection. WebSockets are not requests, and have their own rule.
+const IDLE: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone)]
 pub struct Tls {
@@ -51,6 +56,7 @@ pub enum ServeError {
 pub struct Server {
     hub: App,
     listener: std::net::TcpListener,
+    behind_proxy: bool,
     tls: Option<RustlsConfig>,
 }
 
@@ -65,6 +71,7 @@ impl Server {
             Some(tls) => {
                 let loaded = RustlsConfig::from_pem_file(&tls.certificate, &tls.key).await;
                 let loaded = loaded.map_err(ServeError::Tls)?;
+                offer_http1(&loaded);
                 tokio::spawn(reload_certificate(loaded.clone(), tls.clone()));
                 Some(loaded)
             }
@@ -73,7 +80,7 @@ impl Server {
         let listen = |error| ServeError::Listen(config.listen, error);
         let listener = std::net::TcpListener::bind(config.listen).map_err(listen)?;
         listener.set_nonblocking(true).map_err(listen)?;
-        Ok(Self { hub, listener, tls })
+        Ok(Self { hub, listener, behind_proxy: config.behind_proxy, tls })
     }
 
     pub fn address(&self) -> std::io::Result<SocketAddr> {
@@ -107,22 +114,32 @@ impl Server {
         });
         let result = match self.tls {
             Some(tls) => {
-                axum_server::from_tcp_rustls(self.listener, tls)
-                    .map_err(ServeError::Serve)?
-                    .handle(handle)
-                    .serve(service)
-                    .await
+                let server = axum_server::from_tcp_rustls(self.listener, tls).map_err(ServeError::Serve)?;
+                guard(server, self.behind_proxy).handle(handle).serve(service).await
             }
             None => {
-                axum_server::from_tcp(self.listener)
-                    .map_err(ServeError::Serve)?
-                    .handle(handle)
-                    .serve(service)
-                    .await
+                let server = axum_server::from_tcp(self.listener).map_err(ServeError::Serve)?;
+                guard(server, self.behind_proxy).handle(handle).serve(service).await
             }
         };
         result.map_err(ServeError::Serve)
     }
+}
+
+/// Ends connections that ask for nothing, and limits how many one address may have.
+fn guard<A>(
+    mut server: axum_server::Server<SocketAddr, A>,
+    behind_proxy: bool,
+) -> axum_server::Server<SocketAddr, Limited<A>> {
+    server.http_builder().http1().header_read_timeout(IDLE);
+    server.first_request_timeout(FIRST_REQUEST).map(|acceptor| Limited::new(acceptor, behind_proxy))
+}
+
+/// Stops offering HTTP/2 to browsers, as [`Limited`] refuses it.
+fn offer_http1(config: &RustlsConfig) {
+    let mut only = (*config.get_inner()).clone();
+    only.alpn_protocols = vec![b"http/1.1".to_vec()];
+    config.reload_from_config(Arc::new(only));
 }
 
 /// Picks up a renewed certificate without a restart.
@@ -137,6 +154,7 @@ async fn reload_certificate(config: RustlsConfig, tls: Tls) {
         }
         match config.reload_from_pem_file(&tls.certificate, &tls.key).await {
             Ok(()) => {
+                offer_http1(&config);
                 last = current;
                 tracing::info!("reloaded the TLS certificate");
             }

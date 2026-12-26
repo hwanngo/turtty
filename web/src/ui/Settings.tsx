@@ -5,6 +5,7 @@ import { FONT_SIZES, LOCALES, type Theme, setPrefs, usePrefs } from "../prefs";
 import { inviteLink } from "./Dialogs";
 import { List, Page, Row, Section } from "./Page";
 import { Avatar, Badge, Button, Choice, Confirm, CopyText, Dialog, Problem, When, useAction } from "./kit";
+import { PendingInvites } from "./PendingInvites";
 import { useLoad } from "./useLoad";
 
 export function Settings({ user, version, onSignedOut }: { user: User; version: string; onSignedOut: () => void }) {
@@ -36,7 +37,12 @@ export function Settings({ user, version, onSignedOut }: { user: User; version: 
       <Passkeys />
       {user.is_admin && <People me={user.id} />}
       <Activity />
-      <p className="text-sm text-soft">turtty {version}</p>
+      <p className="text-sm text-soft">
+        turtty {version} ·{" "}
+        <a className="inline-block py-3 underline hover:text-ink mouse:py-1" href="/licenses.txt" target="_blank">
+          {t.licenses}
+        </a>
+      </p>
     </Page>
   );
 }
@@ -155,6 +161,11 @@ function Passkeys() {
 function People({ me }: { me: string }) {
   const t = useT();
   const { data, error, reload } = useLoad(api.users);
+  const invites = useLoad(api.invites);
+  const refresh = () => {
+    reload();
+    invites.reload();
+  };
   const [link, setLink] = useState<NewCode | null>(null);
   const [removing, setRemoving] = useState<Account | null>(null);
   const action = useAction();
@@ -190,8 +201,18 @@ function People({ me }: { me: string }) {
           </Row>
         ))}
       </List>
+      <PendingInvites
+        invites={invites.data?.filter((invite) => invite.machine_id === null) ?? []}
+        onChanged={refresh}
+      />
       {link && (
-        <Dialog title={t.invite} onClose={() => setLink(null)}>
+        <Dialog
+          title={t.invite}
+          onClose={() => {
+            setLink(null);
+            refresh();
+          }}
+        >
           <p className="text-sm">
             {t.inviteDetail}
           </p>
@@ -205,7 +226,7 @@ function People({ me }: { me: string }) {
           run={() => api.removeUser(removing.id)}
           onClose={() => {
             setRemoving(null);
-            reload();
+            refresh();
           }}
         >
           {t.removeUserDetail}

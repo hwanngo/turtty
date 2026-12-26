@@ -76,6 +76,7 @@ jobs:
         working-directory: crates/hub-worker
       - run: pnpm lint && pnpm test && pnpm build && pnpm exec playwright install --with-deps chromium
         working-directory: web
+      - run: scripts/build-notices --check
       - run: cargo build --locked -p turtty
       - run: scripts/test-worker
       - run: pnpm exec playwright test

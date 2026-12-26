@@ -8,6 +8,6 @@ async fn main() {
         eprintln!("usage: hub <origin> <setup code>");
         std::process::exit(2);
     };
-    conformance::run(&origin, &code).await;
+    conformance::run(&origin, &code, conformance::Unread::Kept).await;
     println!("{origin} passes the conformance suite");
 }

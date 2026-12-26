@@ -214,15 +214,15 @@ async fn nothing_issued_before_a_recovery_works_after_it() {
 }
 
 #[tokio::test]
-async fn signing_out_everywhere_or_removing_a_passkey_voids_codes_for_devices() {
+async fn signing_out_everywhere_or_removing_a_passkey_voids_codes_and_invitations() {
     let (mut client, passkey) = Client::owner().await;
     let mut issued = Vec::new();
     for kind in ["device", "pair", "invite"] {
         issued.push(client.code(kind).await.1);
     }
     assert_eq!(client.call(Method::Post, "logout/all", json!({})).await.0, 200);
-    for (code, valid) in issued.iter().zip([false, false, true]) {
-        assert_eq!(client.is_valid(code).await, valid);
+    for code in &issued {
+        assert!(!client.is_valid(code).await);
     }
 
     assert_eq!(client.login_after(&passkey, 1).await, 200);

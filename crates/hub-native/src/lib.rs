@@ -1,5 +1,6 @@
 //! The direct hub: `hub-core` on SQLite, served by this process together with the web app.
 
+mod connections;
 mod database;
 mod http;
 mod rooms;

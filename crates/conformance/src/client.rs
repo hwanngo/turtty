@@ -1,8 +1,8 @@
-use std::time::Duration;
+use std::{pin::Pin, time::Duration};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use ed25519_dalek::{Signer, SigningKey};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{SinkExt, StreamExt, stream::Peekable};
 use protocol::{AuthContext, BrowserMessage, Frame, HubMessage, MachineMessage, Role, ServiceMessage};
 use reqwest::{Method, header};
 use serde_json::{Value, json};
@@ -125,7 +125,7 @@ impl Browser {
 }
 
 pub struct Socket {
-    stream: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    stream: Peekable<WebSocketStream<MaybeTlsStream<TcpStream>>>,
 }
 
 impl Socket {
@@ -136,7 +136,7 @@ impl Socket {
             request.headers_mut().insert(*name, value.parse().unwrap());
         }
         match connect_async(request).await {
-            Ok((stream, _)) => Ok(Self { stream }),
+            Ok((stream, _)) => Ok(Self { stream: stream.peekable() }),
             Err(Error::Http(response)) => Err(response.status().as_u16()),
             Err(error) => panic!("{error}"),
         }
@@ -166,6 +166,12 @@ impl Socket {
     pub async fn request(&mut self) -> (u32, Role, BrowserMessage) {
         // Browsers from an earlier step may still be leaving.
         crate::request_of(serde_json::from_str(&self.next_text().await).unwrap())
+    }
+
+    /// Whether nothing has arrived yet.
+    pub async fn quiet(&mut self) -> bool {
+        let next = Pin::new(&mut self.stream).peek();
+        tokio::time::timeout(Duration::ZERO, next).await.is_err()
     }
 
     pub async fn frame(&mut self) -> Frame {

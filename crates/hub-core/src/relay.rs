@@ -32,6 +32,26 @@ pub fn has_place(open: impl Iterator<Item = impl AsRef<str>>, user_id: &str) -> 
     all < MAX_BROWSERS && own < MAX_BROWSERS_PER_USER
 }
 
+/// Connections to one machine's address that have not proved to be the machine yet. Beyond a limit
+/// the oldest is closed. A genuine one needs only a moment, so strangers would have to open this
+/// many within it.
+const MAX_WAITING: usize = 100;
+const MAX_WAITING_PER_CLIENT: usize = 10;
+
+/// Which of the waiting connections has to make room for one more from `client`. `waiting` names
+/// each one's client, oldest first.
+pub fn crowded_out(waiting: &[impl AsRef<str>], client: &str) -> Option<usize> {
+    let is_own = |from: &_| AsRef::<str>::as_ref(from) == client;
+    let own = waiting.iter().filter(|from| is_own(from)).count();
+    if own >= MAX_WAITING_PER_CLIENT {
+        waiting.iter().position(|from| is_own(&from))
+    } else if waiting.len() >= MAX_WAITING {
+        waiting.iter().position(|from| !is_own(&from)).or(Some(0))
+    } else {
+        None
+    }
+}
+
 /// Output a hub holds for one browser before closing it with [`close::TOO_SLOW`].
 pub const MAX_QUEUED: usize = 256 * 1024;
 

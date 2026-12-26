@@ -174,6 +174,8 @@ impl<D: Db, L: Live> Hub<D, L> {
             (Delete, ["passkeys", id]) => self.passkey_delete(req, &session, id).await,
             (Post, ["codes"]) => self.code_create(req, &session).await,
             (Post, ["invites", "accept"]) => self.invite_accept(req, &session).await,
+            (Get, ["invites"]) => self.invites(req, &session).await,
+            (Delete, ["invites", id]) => self.invite_cancel(req, &session, id).await,
             (Get, ["machines"]) => self.machines(&session).await,
             (Patch, ["machines", id]) => self.machine_rename(req, &session, id).await,
             (Delete, ["machines", id]) => self.machine_delete(req, &session, id).await,

@@ -75,6 +75,59 @@ impl<D: Db, L: Live> Hub<D, L> {
         Ok(Response::ok())
     }
 
+    /// The caller's invitations that can still be accepted. An ID is a hash and cannot be used to
+    /// accept one.
+    pub(crate) async fn invites(&self, req: &Request, session: &Session) -> ApiResult {
+        #[derive(Deserialize, Serialize)]
+        struct Invite {
+            id: String,
+            machine_id: Option<String>,
+            role: Option<Role>,
+            created_at: i64,
+            expires_at: i64,
+        }
+        let invites: Vec<Invite> = all(
+            &self.db,
+            sql!(
+                "SELECT id, machine_id, role, created_at, expires_at FROM codes
+                 WHERE user_id = ?1 AND kind = 'invite' AND consumed_at IS NULL AND expires_at > ?2
+                 ORDER BY created_at DESC, id",
+                &session.user_id,
+                req.now
+            ),
+        )
+        .await?;
+        Ok(Response::json(&invites))
+    }
+
+    /// Needs no fresh passkey check, because it only takes access away.
+    pub(crate) async fn invite_cancel(&self, req: &Request, session: &Session, id: &str) -> ApiResult {
+        #[derive(Deserialize)]
+        struct Invite {
+            machine_id: Option<String>,
+        }
+        let invite: Option<Invite> = one(
+            &self.db,
+            sql!(
+                "SELECT machine_id FROM codes WHERE id = ?1 AND user_id = ?2 AND kind = 'invite'",
+                id,
+                &session.user_id
+            ),
+        )
+        .await?;
+        let invite = invite.ok_or(ApiError::NotFound)?;
+        let cancel = sql!(
+            "UPDATE codes SET consumed_at = ?1 WHERE id = ?2 AND consumed_at IS NULL AND expires_at > ?1",
+            req.now,
+            id
+        );
+        if self.db.execute(vec![cancel]).await? != [true] {
+            return Err(ApiError::Conflict("that invitation was already used, cancelled or expired".into()));
+        }
+        self.record(req.now, Some(&session.user_id), invite.machine_id.as_deref(), "cancel_invite", "").await;
+        Ok(Response::ok())
+    }
+
     pub(crate) async fn members(&self, session: &Session, machine_id: &str) -> ApiResult {
         #[derive(Deserialize, Serialize)]
         struct Member {

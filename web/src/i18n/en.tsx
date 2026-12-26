@@ -91,6 +91,9 @@ export const en = {
     "Send this link to one person. It works once, for 3 days, and lets them create an account if they have none.",
   theyBecome: "They become",
   createInvite: "Create an invitation link",
+  pendingInvite: "Invitation link, not used yet",
+  expires: (when: ReactNode) => <>Expires {when}</>,
+  cancelInvite: "Cancel invitation",
 
   // Machine page
   runsAs: "Runs as",
@@ -152,8 +155,10 @@ export const en = {
   activity: "Activity",
   activityDetail: "The last 90 days.",
   showAll: "Show all",
+  licenses: "Licenses",
   actions: {
     add_passkey: "Added a passkey",
+    cancel_invite: "Cancelled an invitation",
     change_role: "Changed a role",
     connect: "Machine connected",
     create_code: "Created a link",

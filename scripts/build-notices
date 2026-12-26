@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Writes the licenses of everything turtty ships to web/public/licenses.txt.
+
+Usage: scripts/build-notices [--check]        needs: cargo, and `just setup` to have run
+
+The web app serves the file, and every binary, image and Worker contains the web app.
+"""
+
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+OUTPUT = ROOT / "web/public/licenses.txt"
+BINARY_TARGETS = [
+    f"{cpu}-{system}"
+    for cpu in ("aarch64", "x86_64")
+    for system in ("apple-darwin", "unknown-linux-gnu", "unknown-linux-musl")
+]
+RULE = "\n\n" + "=" * 80 + "\n\n"
+INTRO = """\
+turtty is under the MIT License. It contains the work of others, whose licenses follow.
+
+Under the Mozilla Public License 2.0, https://mozilla.org/MPL/2.0/, are these Rust crates. Their
+source is at https://crates.io/crates/<name>/<version>, and the changed copy of webauthn-rs-core used
+on Cloudflare is in crates/hub-worker/vendor of turtty's own source:
+
+{mpl}"""
+RUST = """\
+The Rust standard library, Copyright (c) The Rust Project Contributors
+musl, in statically linked builds, Copyright (c) 2005-2020 Rich Felker, et al.
+{others}
+
+""" + (ROOT / "LICENSE").read_text().split("\n\n", 2)[2].strip()
+LICENSE_FILE = re.compile(r"(licen[sc]e|copying|copyright|notice|unlicense)", re.IGNORECASE)
+
+
+def crates(manifest, targets):
+    """Crates compiled into the result, without build scripts and procedural macros."""
+    command = ["cargo", "metadata", "--locked", "--format-version=1", "--manifest-path", str(ROOT / manifest)]
+    found = {}
+    for target in targets:
+        output = subprocess.run([*command, "--filter-platform", target], check=True, capture_output=True).stdout
+        metadata = json.loads(output)
+        packages = {package["id"]: package for package in metadata["packages"]}
+        nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
+        waiting, seen = [metadata["resolve"]["root"] or member("turtty", metadata)], set()
+        while waiting:
+            package = packages[waiting.pop()]
+            if package["id"] in seen or any("proc-macro" in t["kind"] for t in package["targets"]):
+                continue
+            seen.add(package["id"])
+            if package["source"] or "/vendor/" in package["manifest_path"]:
+                found[package["name"], package["version"]] = package
+            for dependency in nodes[package["id"]]["deps"]:
+                if any(kind["kind"] is None for kind in dependency["dep_kinds"]):
+                    waiting.append(dependency["pkg"])
+    return found
+
+
+def member(name, metadata):
+    return next(p["id"] for p in metadata["packages"] if p["name"] == name and not p["source"])
+
+
+def license_texts(folder, license):
+    files = sorted(f for f in folder.iterdir() if f.is_file() and LICENSE_FILE.search(f.name))
+    files = [f for f in files if f.suffix not in (".rs", ".js", ".json", ".toml")]
+    if "MIT" in re.split(r" OR |/", license) and " AND " not in license:
+        # We choose MIT where there is a choice.
+        chosen = [f for f in files if "mit" in f.name.lower()]
+        files = chosen + [f for f in files if "notice" in f.name.lower()] if chosen else files
+    return [f.read_text(errors="replace").replace("\r\n", "\n").strip("\n") for f in files]
+
+
+def npm_packages():
+    names = json.loads((ROOT / "web/package.json").read_text())["dependencies"]
+    # Tailwind's base styles end up in our stylesheet.
+    waiting = [ROOT / "web/node_modules" / name for name in [*names, "tailwindcss"]]
+    found = {}
+    while waiting:
+        folder = waiting.pop().resolve()
+        package = json.loads((folder / "package.json").read_text())
+        if (package["name"], package["version"]) in found:
+            continue
+        found[package["name"], package["version"]] = (folder, package["license"])
+        modules = next(parent for parent in folder.parents if parent.name == "node_modules")
+        waiting += [modules / name for name in package.get("dependencies", {})]
+    return found
+
+
+def main():
+    shipped = {
+        key: (pathlib.Path(p["manifest_path"]).parent, p["license"] or "")
+        for key, p in {
+            **crates("Cargo.toml", BINARY_TARGETS),
+            **crates("crates/hub-worker/Cargo.toml", ["wasm32-unknown-unknown"]),
+        }.items()
+    }
+    shipped.update(npm_packages())
+    texts, mpl, bare = {}, [], []
+    for (name, version), (folder, license) in sorted(shipped.items()):
+        found = license_texts(folder, license)
+        if license == "MPL-2.0":
+            mpl.append(f"  {name} {version}")
+        elif not found and "MIT" in license:
+            bare.append(f"{name} {version}, by its contributors")
+        elif not found:
+            sys.exit(f"{name} {version} ({license}) comes without a license text; add it to this script")
+        else:
+            for text in found:
+                texts.setdefault(text, []).append(f"{name} {version} ({license})")
+    parts = [INTRO.format(mpl="\n".join(mpl)), RUST.format(others="\n".join(bare))]
+    parts.append((ROOT / "web/src/fonts/LICENSE").read_text().strip())
+    parts += ["\n".join(users) + "\n\n" + text for text, users in texts.items()]
+    notices = RULE.join(parts) + "\n"
+    if "Apache License" not in notices:
+        sys.exit("the text of the Apache License is missing")
+    if "--check" not in sys.argv:
+        OUTPUT.write_text(notices)
+    elif not OUTPUT.exists() or OUTPUT.read_text() != notices:
+        sys.exit("web/public/licenses.txt is out of date: run scripts/build-notices")
+
+
+main()

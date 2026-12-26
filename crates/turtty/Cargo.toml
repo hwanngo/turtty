@@ -14,7 +14,7 @@ futures-util = { version = "0.3", default-features = false, features = ["sink"] 
 getrandom = "0.4"
 hub-core.workspace = true
 hub-native.workspace = true
-nix = { version = "0.32", features = ["user", "hostname"] }
+nix = { version = "0.32", features = ["user", "hostname", "resource"] }
 protocol.workspace = true
 pty-process = { version = "0.5.4", features = ["async"] }
 serde.workspace = true

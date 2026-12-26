@@ -10,7 +10,10 @@ use tokio::{
     sync::mpsc,
     time::{Instant, MissedTickBehavior, interval, timeout},
 };
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream, connect_async,
+    tungstenite::{Error, Message},
+};
 
 use crate::{
     engine::{Connection, Inbound},
@@ -33,7 +36,7 @@ type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 #[derive(Debug, Error)]
 enum Failure {
     #[error("{0}")]
-    Network(Box<tokio_tungstenite::tungstenite::Error>),
+    Network(Box<Error>),
     #[error("the hub did not answer in time")]
     Timeout,
     #[error("the hub closed the connection (code {0})")]
@@ -44,8 +47,8 @@ enum Failure {
     Protocol,
 }
 
-impl From<tokio_tungstenite::tungstenite::Error> for Failure {
-    fn from(error: tokio_tungstenite::tungstenite::Error) -> Self {
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
         Self::Network(Box::new(error))
     }
 }
@@ -157,7 +160,12 @@ fn socket_split(socket: &mut Socket) -> Halves<'_> {
 
 async fn handshake(identity: &Identity, address: &str) -> Result<Socket, Failure> {
     let url = format!("{}/ws/agent/{}", address.replacen("http", "ws", 1), identity.machine_id);
-    let (mut socket, _) = connect_async(url).await?;
+    let (mut socket, _) = connect_async(url).await.map_err(|error| match error {
+        Error::Http(response) if response.status() == 404 => {
+            Failure::Refused("the hub does not know it; it may have been removed there".into())
+        }
+        error => error.into(),
+    })?;
     let HubMessage::Challenge { nonce } = receive(&mut socket).await? else {
         return Err(Failure::Protocol);
     };
