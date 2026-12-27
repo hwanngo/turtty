@@ -94,9 +94,11 @@ On touch devices:
 
 ## Languages
 
-The web app speaks English (en-US) and Vietnamese (vi-VN). It follows the browser until you choose one in the settings. Messages from tmux, herdr and the command line stay in English.
+The web app speaks English, Spanish, Portuguese (Brazil), Vietnamese, Chinese (Simplified) and Japanese. It follows the browser until you choose one in the settings. Browsers set to Traditional Chinese get their next language, or English. Messages from tmux, herdr and the command line stay in English.
 
-To add a language, copy `web/src/i18n/en.tsx`, translate it, and register it in `LOCALES` (`web/src/prefs.ts`) and `dictionaries` (`web/src/i18n/index.ts`). The build fails while a text is missing. Error messages are matched by their English text; those without a translation appear in English.
+No native speaker has checked the Spanish, Portuguese, Chinese and Japanese texts yet. Corrections are welcome in `web/src/i18n/`.
+
+To add a language, copy `web/src/i18n/vi.tsx` and translate it, add its tag to `LOCALES` (`web/src/prefs.ts`), and its name and file to `web/src/i18n/index.ts`. Add it to the lists in `i18n.test.ts` and `web/e2e/devices.spec.ts` too. The build or the tests fail while a text is missing. Error messages are matched by their English text; those without a translation appear in English. Browsers load only the language they show.
 
 ## Limits
 

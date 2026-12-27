@@ -4,8 +4,6 @@ import type { Role } from "../protocol";
 const s = (count: number) => (count === 1 ? "" : "s");
 
 export const en = {
-  language: "English",
-
   // Shared
   cancel: "Cancel",
   close: "Close",
@@ -192,7 +190,7 @@ export const en = {
   } as Record<string, string>,
 
   // Signing in
-  tagline: ["Your tmux sessions,", "from any browser"],
+  tagline: ["Your tmux sessions,", "from any browser"] as [string, string],
   noOwner: "This hub has no owner yet",
   noOwnerDetail:
     "Open the setup link printed when the hub started. To get a new one, run this on the hub's machine:",
@@ -247,7 +245,7 @@ export const en = {
   selectTextDetail: "Everything on the screen, as plain text.",
   touchScrollHint: "To scroll by touch, turn on the mouse in tmux: set -g mouse on",
 
-  /** Messages from the hub and the machines, by their English text. */
+  /** Messages from the hub and the machines, by their English text. Empty here, full in every translation. */
   errors: {} as Record<string, string>,
 };
 

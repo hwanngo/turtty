@@ -1,4 +1,11 @@
 import { type BrowserContextOptions, type Page, devices } from "@playwright/test";
+import type { Dictionary } from "../src/i18n/en";
+import { en } from "../src/i18n/en";
+import { es } from "../src/i18n/es";
+import { ja } from "../src/i18n/ja";
+import { pt } from "../src/i18n/pt";
+import { vi } from "../src/i18n/vi";
+import { zh } from "../src/i18n/zh";
 import { type TestHub, becomeOwner, expect, newSession, rows, terminal, test, type, withPasskeys } from "./hub";
 
 const touch = { isMobile: true, hasTouch: true, deviceScaleFactor: 2 };
@@ -32,7 +39,7 @@ async function problems(page: Page, isTouch: boolean) {
     const found: string[] = [];
     if (document.documentElement.scrollWidth > innerWidth) found.push("the page scrolls sideways");
     const top = document.querySelector("dialog[open]") ?? document;
-    for (const element of top.querySelectorAll<HTMLElement>("button, a[href], input:not(.sr-only), summary")) {
+    for (const element of top.querySelectorAll<HTMLElement>("button, a[href], input:not(.sr-only), select, summary")) {
       const box = element.getBoundingClientRect();
       if (box.width === 0 || !element.checkVisibility({ visibilityProperty: true })) continue;
       const name = element.getAttribute("aria-label") ?? element.textContent;
@@ -61,10 +68,22 @@ async function problems(page: Page, isTouch: boolean) {
   }, isTouch ? 44 : 24);
 }
 
-for (const locale of ["en-US", "vi-VN"]) {
+const languages: Record<string, Dictionary> = {
+  "en-US": en,
+  "es-ES": es,
+  "pt-BR": pt,
+  "vi-VN": vi,
+  "zh-CN": zh,
+  "ja-JP": ja,
+};
+
+/** A text with something in it, whatever that is. */
+const template = (text: (name: string) => string) =>
+  new RegExp(text("\0").split("\0").map((part) => part.replace(/[?.()]/g, "\\$&")).join(".+"));
+
+for (const [locale, t] of Object.entries(languages)) {
   test(`fits every device in ${locale}`, async ({ owner, hub }) => {
     test.setTimeout(90_000);
-    const vi = locale === "vi-VN";
     await newSession(owner, "a-session-with-a-rather-long-name");
     await Promise.all(
       Object.entries(sizes).map(async ([name, options]) => {
@@ -77,14 +96,14 @@ for (const locale of ["en-US", "vi-VN"]) {
         await expect(page.getByRole("link", { name: "a-session-with" }).first()).toBeVisible();
         await check("start");
         await page.goto(`${hub.origin}/#/settings`);
-        await expect(page.getByRole("heading", { name: vi ? "Cài đặt" : "Settings" })).toBeVisible();
+        await expect(page.getByRole("heading", { name: t.settings })).toBeVisible();
         await check("settings");
         await page.goto(`${hub.origin}/#/`);
-        await page.getByRole("button", { name: vi ? /^Phiên mới trên/ : /^New session on/ }).click();
+        await page.getByRole("button", { name: template(t.newSessionOn) }).click();
         await check("new-session");
         await page.keyboard.press("Escape");
-        await page.getByRole("navigation").getByRole("link", { name: vi ? /^Đang kết nối/ : /^Online/ }).click();
-        await expect(page.getByRole("button", { name: vi ? "Chia sẻ" : "Share", exact: true })).toBeVisible();
+        await page.getByRole("navigation").getByRole("link", { name: new RegExp(`^${t.online}`) }).click();
+        await expect(page.getByRole("button", { name: t.share, exact: true })).toBeVisible();
         await check("machine");
         await page.goto(`${hub.origin}/#/`);
         await page.getByRole("navigation").getByRole("link", { name: "a-session-with" }).click();
@@ -203,11 +222,16 @@ test("signing in fits every device", async ({ hub, browser }) => {
 
 test("changes the language at once and remembers it", async ({ owner }) => {
   await owner.getByRole("button", { name: "Settings" }).click();
-  await owner.getByText("Tiếng Việt").click();
+  const requested: string[] = [];
+  owner.on("request", (request) => requested.push(new URL(request.url()).pathname));
+  await owner.getByLabel("Language").selectOption("Tiếng Việt");
   await expect(owner.getByRole("heading", { name: "Cài đặt" })).toBeVisible();
   await owner.reload();
   await expect(owner.getByRole("heading", { name: "Cài đặt" })).toBeVisible();
   expect(await owner.locator("html").getAttribute("lang")).toBe("vi-VN");
+  // Only the language in use is fetched.
+  expect(requested.some((path) => /\/vi-[^/]+\.js$/.test(path))).toBe(true);
+  expect(requested.filter((path) => /\/(es|ja|pt|zh)-[^/]+\.js$/.test(path))).toEqual([]);
 });
 
 test("scrolls tmux by touch and types with the extra keys", async ({ hub, browser }) => {

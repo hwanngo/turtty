@@ -1,8 +1,6 @@
 import type { Dictionary } from "./en";
 
 export const vi: Dictionary = {
-  language: "Tiếng Việt",
-
   cancel: "Hủy",
   close: "Đóng",
   back: "Quay lại",

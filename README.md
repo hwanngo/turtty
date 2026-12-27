@@ -9,7 +9,7 @@ A small service on each Linux or macOS machine connects out to a hub you run you
 - **Your sessions stay tmux sessions.** Attach from a local terminal at the same time. Closing the browser, or stopping the service, leaves them running.
 - **Notifications.** A phone or laptop tells you when a session rings the bell, for example because a long command is done.
 - **Sharing.** Invite someone to one machine, to watch or to take control. Withdraw it and they are disconnected at once.
-- **Any device.** Phones, tablets and desktops, by touch or keyboard, in English and Vietnamese.
+- **Any device.** Phones, tablets and desktops, by touch or keyboard, in English, Spanish, Brazilian Portuguese, Vietnamese, Simplified Chinese and Japanese.
 - **Self-hosted.** Run the hub in your own Cloudflare account, or as a single binary on a private network such as Tailscale or ZeroTier.
 
 ## Choose a hub

@@ -97,6 +97,32 @@ export function Field({ label, hint, ...rest }: InputHTMLAttributes<HTMLInputEle
   );
 }
 
+interface SelectProps<T> {
+  label: string;
+  value: T;
+  options: { value: T; name: string; lang?: string }[];
+  onChange: (value: T) => void;
+}
+
+/** One of many options. */
+export function Select<T extends string>({ label, value, options, onChange }: SelectProps<T>) {
+  const id = useId();
+  return (
+    <div className="grid content-start gap-1.5">
+      <label htmlFor={id} className="text-sm font-medium">
+        {label}
+      </label>
+      <select id={id} className={fieldStyle} value={value} onChange={(event) => onChange(event.target.value as T)}>
+        {options.map((option) => (
+          <option key={option.value} value={option.value} lang={option.lang}>
+            {option.name}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
 interface ChoiceProps<T> {
   label: string;
   value: T;

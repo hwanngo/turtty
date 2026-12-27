@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { type Account, type NewCode, type Passkey, type User, api } from "../api";
-import { dictionaries, useLocale, useT } from "../i18n";
+import { LANGUAGES, loadLocale, useLocale, useT } from "../i18n";
 import { FONT_SIZES, LOCALES, type Theme, setPrefs, usePrefs } from "../prefs";
 import { type PushState, forgetPush, pushState, turnOffPush, turnOnPush } from "../push";
 import { inviteLink } from "./Dialogs";
 import { List, Page, Row, Section } from "./Page";
-import { Avatar, Badge, Button, Choice, Confirm, CopyText, Dialog, Problem, When, useAction } from "./kit";
+import { Avatar, Badge, Button, Choice, Confirm, CopyText, Dialog, Problem, Select, When, useAction } from "./kit";
 import { PendingInvites } from "./PendingInvites";
 import { useLoad } from "./useLoad";
 
@@ -44,7 +44,7 @@ export function Settings({ user, version, onSignedOut }: { user: User; version: 
       <Activity />
       <p className="text-sm text-soft">
         turtty {version} ·{" "}
-        <a className="inline-block py-3 underline hover:text-ink mouse:py-1" href="/licenses.txt" target="_blank">
+        <a className="inline-block min-w-11 py-3 underline hover:text-ink mouse:py-1" href="/licenses.txt" target="_blank">
           {t.licenses}
         </a>
       </p>
@@ -56,15 +56,20 @@ function Appearance() {
   const t = useT();
   const locale = useLocale();
   const { theme, fontSize } = usePrefs();
+  const { error, run } = useAction();
   return (
     <Section title={t.appearance} detail={t.appearanceDetail}>
       <div className="flex flex-wrap gap-x-10 gap-y-4">
-        <Choice
-          compact
+        <Select
           label={t.languageLabel}
           value={locale}
-          options={LOCALES.map((tag) => ({ value: tag, name: dictionaries[tag].language }))}
-          onChange={(value) => setPrefs({ locale: value })}
+          options={LOCALES.map((tag) => ({ value: tag, name: LANGUAGES[tag], lang: tag }))}
+          onChange={(value) =>
+            void run(async () => {
+              await loadLocale(value);
+              setPrefs({ locale: value });
+            })
+          }
         />
         <Choice<Theme>
           compact
@@ -85,6 +90,7 @@ function Appearance() {
           onChange={(value) => setPrefs({ fontSize: value })}
         />
       </div>
+      <Problem>{error}</Problem>
     </Section>
   );
 }

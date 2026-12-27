@@ -4,7 +4,7 @@ import "@fontsource-variable/hanken-grotesk/wght.css";
 import "@xterm/xterm/css/xterm.css";
 import "./index.css";
 import { App } from "./App";
-import { currentLocale } from "./i18n";
+import { currentLocale, loadLocale, wantedLocale } from "./i18n";
 import { usePrefs } from "./prefs";
 
 const applyPrefs = () => {
@@ -20,11 +20,13 @@ const applyPrefs = () => {
     dark.media = theme === "system" ? "(prefers-color-scheme: dark)" : theme === "dark" ? "all" : "not all";
   }
 };
-applyPrefs();
 usePrefs.subscribe(applyPrefs);
 
 const root = document.getElementById("root");
 if (root) {
+  // First, so that nothing appears in English for a moment. If it fails, English it is.
+  await loadLocale(wantedLocale()).catch(() => undefined);
+  applyPrefs();
   createRoot(root).render(
     <StrictMode>
       <App />

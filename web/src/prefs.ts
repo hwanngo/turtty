@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
 export type Theme = "system" | "light" | "dark";
-export const LOCALES = ["en-US", "vi-VN"] as const;
+export const LOCALES = ["en-US", "es", "pt-BR", "vi-VN", "zh-CN", "ja-JP"] as const;
 export type Locale = (typeof LOCALES)[number];
 export const FONT_SIZES = [10, 12, 13, 14, 16, 18];
 
