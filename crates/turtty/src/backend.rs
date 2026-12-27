@@ -49,6 +49,15 @@ pub struct ClientState {
     pub size: TermSize,
 }
 
+/// A window that rang the bell and has not been looked at since.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RungWindow {
+    pub session: String,
+    pub window: String,
+    /// The session's name.
+    pub name: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct Preset {
     pub name: String,
@@ -88,6 +97,11 @@ impl Backends {
 
     fn herdr_for(&self, session: &str) -> Option<&Herdr> {
         self.herdr.as_ref().filter(|_| session.starts_with("herdr:"))
+    }
+
+    /// herdr does not report bells.
+    pub async fn rung(&self) -> Result<Vec<RungWindow>, BackendError> {
+        self.tmux.rung().await
     }
 
     pub async fn list(&self) -> Result<Vec<SessionInfo>, BackendError> {

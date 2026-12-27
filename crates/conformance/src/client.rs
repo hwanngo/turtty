@@ -71,6 +71,11 @@ impl Browser {
         (status, body)
     }
 
+    pub async fn delete_with(&self, path: &str, body: Value) -> (u16, Value) {
+        let (status, body, _) = self.call(Method::DELETE, path, Some(body)).await;
+        (status, body)
+    }
+
     /// Posts without keeping cookies, so that shared browsers can call it.
     pub async fn post(&self, path: &str, body: Value) -> (u16, Value) {
         let (status, body, _) = self.call(Method::POST, path, Some(body)).await;

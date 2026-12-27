@@ -3,6 +3,7 @@
 mod connections;
 mod database;
 mod http;
+mod push;
 mod rooms;
 mod server;
 

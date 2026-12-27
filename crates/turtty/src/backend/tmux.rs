@@ -3,7 +3,7 @@ use std::{collections::HashMap, ffi::OsString, path::Path};
 use protocol::{Role, SessionInfo, TermSize};
 use tokio::process::Command;
 
-use super::{AttachCommand, AttachPlan, BackendError, ClientState, run};
+use super::{AttachCommand, AttachPlan, BackendError, ClientState, RungWindow, run};
 
 const ID_PREFIX: &str = "tmux:";
 /// tmux numbers sessions from `$0` again after its server restarts, so an ID also carries the
@@ -78,6 +78,23 @@ impl Tmux {
             Err(BackendError::Failed(message)) if message.contains("duplicate session") => {
                 Err(BackendError::AlreadyExists)
             }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The windows with a bell nobody has looked at since. A window that some client shows is not
+    /// among them, whether or not anybody sits in front of that client.
+    pub async fn rung(&self) -> Result<Vec<RungWindow>, BackendError> {
+        let mut command = self.command();
+        command.args([
+            "list-windows",
+            "-a",
+            "-F",
+            "#{window_bell_flag} #{session_id}@#{session_created} #{window_id} #{session_name}",
+        ]);
+        match run(command).await {
+            Ok(output) => Ok(output.lines().filter_map(parse_rung).collect()),
+            Err(BackendError::Failed(message)) if no_server(&message) => Ok(Vec::new()),
             Err(error) => Err(error),
         }
     }
@@ -179,6 +196,12 @@ fn parse_session(line: &str) -> Option<SessionInfo> {
     })
 }
 
+fn parse_rung(line: &str) -> Option<RungWindow> {
+    let mut fields = line.strip_prefix("1 ")?.splitn(3, ' ');
+    let session = format!("{ID_PREFIX}{}", fields.next()?);
+    Some(RungWindow { session, window: fields.next()?.to_owned(), name: fields.next()?.to_owned() })
+}
+
 /// Parses `width height status`, adding the status lines that sit outside the window.
 fn parse_size(text: &str) -> Option<TermSize> {
     let mut fields = text.split(' ');
@@ -232,5 +255,11 @@ mod tests {
         assert_eq!(parse_size("80 23 off"), Some(TermSize { cols: 80, rows: 23 }));
         assert_eq!(parse_size("80 22 2"), Some(TermSize { cols: 80, rows: 24 }));
         assert_eq!(parse_session("garbage"), None);
+        let rung = parse_rung("1 $3@1700000000 @7 my: session").unwrap();
+        assert_eq!(
+            (rung.session.as_str(), rung.window.as_str(), rung.name.as_str()),
+            ("tmux:$3@1700000000", "@7", "my: session")
+        );
+        assert_eq!(parse_rung("0 $3@1700000000 @7 quiet"), None);
     }
 }

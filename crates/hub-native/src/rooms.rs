@@ -8,10 +8,10 @@ use std::{
 
 use axum::extract::ws::Message;
 use hub_core::{
-    Grant, Live, Revocation,
-    relay::{self, MAX_QUEUED, MAX_QUEUED_FOR_MACHINE},
+    Grant, Live, PushRequest, Revocation,
+    relay::{self, FromMachine, MAX_QUEUED, MAX_QUEUED_FOR_MACHINE},
 };
-use protocol::close;
+use protocol::{Bell, close};
 use tokio::sync::{mpsc, watch};
 
 /// The sending side of one WebSocket. Never blocks: whoever overfills it is closed.
@@ -186,23 +186,27 @@ impl Rooms {
         drop_if_empty(&mut rooms, machine_id);
     }
 
-    /// Passes a message from the machine to the browser it belongs to.
-    pub fn from_machine(&self, machine_id: &str, generation: u64, message: Message) {
+    /// Passes a message from the machine to the browser it belongs to, or returns a bell for
+    /// [`hub_core::Hub::ring`].
+    pub fn from_machine(&self, machine_id: &str, generation: u64, message: Message) -> Option<Bell> {
         let routed = match message {
-            Message::Text(text) => relay::machine_text(text.as_str())
-                .map(|(channel, text)| (channel, Message::Text(text.into()))),
+            Message::Text(text) => match relay::machine_text(text.as_str())? {
+                FromMachine::Browser(channel, text) => Some((channel, Message::Text(text.into()))),
+                FromMachine::Bell(bell) => return Some(bell),
+            },
             Message::Binary(bytes) => relay::machine_binary(bytes.into())
                 .map(|(channel, bytes)| (channel, Message::Binary(bytes.into()))),
             _ => None,
         };
-        let Some((channel, message)) = routed else { return };
+        let (channel, message) = routed?;
         let rooms = self.lock();
-        let Some(room) = rooms.get(machine_id) else { return };
+        let room = rooms.get(machine_id)?;
         if room.machine.as_ref().is_some_and(|m| m.generation == generation)
             && let Some(browser) = room.browsers.get(&channel)
         {
             browser.peer.send(message);
         }
+        None
     }
 
     /// Adds a browser and returns its channel, or `None` if there are too many.
@@ -284,5 +288,9 @@ impl Live for Rooms {
                 machine.peer.close(close::REVOKED);
             }
         }
+    }
+
+    async fn push(&self, requests: Vec<PushRequest>) -> Vec<Option<u16>> {
+        crate::push::send(requests).await
     }
 }

@@ -1406,13 +1406,16 @@ checksum = "62d75c6c4b2ce8385bdbe2bd2355b3df6a50f75d42b18d460d05c6e094c025b3"
 name = "hub-core"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm",
  "base64 0.22.1",
  "ed25519-dalek",
  "getrandom 0.4.4",
+ "hkdf",
+ "p256",
  "protocol",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "thiserror 2.0.24",
  "tracing",
  "uuid",
@@ -1424,20 +1427,26 @@ dependencies = [
 name = "hub-native"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm",
  "axum",
  "axum-server",
+ "base64 0.22.1",
  "conformance",
+ "hkdf",
  "hub-core",
  "mime_guess",
+ "p256",
  "protocol",
  "rusqlite",
  "rust-embed",
  "serde_json",
+ "sha2 0.11.3",
  "tempfile",
  "thiserror 2.0.24",
  "tokio",
  "tower-http",
  "tracing",
+ "ureq",
 ]
 
 [[package]]
@@ -3628,6 +3637,7 @@ dependencies = [
  "serde_json",
  "ureq-proto",
  "utf8-zero",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -3888,6 +3898,15 @@ name = "webpki-root-certs"
 version = "1.0.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "293198dcebfb821155b5092ab94b5a82ff180eddd7241df3bd6e66a4ffd1a585"
+dependencies = [
+ "rustls-pki-types",
+]
+
+[[package]]
+name = "webpki-roots"
+version = "1.0.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
 dependencies = [
  "rustls-pki-types",
 ]

@@ -8,7 +8,8 @@ mod passkey;
 use std::time::Duration;
 
 use protocol::{
-    BrowserMessage, ErrorCode, Frame, FrameKind, HubMessage, MachineMessage, Role, ServiceMessage, close,
+    Bell, BrowserMessage, ErrorCode, Frame, FrameKind, HubMessage, MachineMessage, Role, ServiceMessage,
+    close,
 };
 use serde_json::{Value, json};
 
@@ -32,6 +33,7 @@ pub async fn run(origin: &str, setup_code: &str, unread: Unread) {
     let machine = pairing(origin, &owner).await;
     relaying(&owner, &machine).await;
     sharing(origin, &owner, &machine).await;
+    notifications(&owner, &machine).await;
     let owner = additional_passkeys(origin, owner).await;
     replacement(&owner, &machine).await;
     handshakes(&owner, &machine).await;
@@ -291,6 +293,50 @@ async fn sharing(origin: &str, owner: &Browser, machine: &Machine) {
     assert_eq!(owner.delete(&id("Owner")).await.0, 409);
     assert_eq!(owner.delete(&id("Guest")).await.0, 200);
     assert_eq!(owner.get(&members).await.1, json!([]));
+}
+
+/// Nothing is sent, because only the real push services are allowed.
+async fn notifications(owner: &Browser, machine: &Machine) {
+    let (_, key) = owner.get("push").await;
+    let key = key["public_key"].as_str().unwrap().to_owned();
+    assert_eq!(key.len(), 87, "an uncompressed point");
+    assert_eq!(owner.get("push").await.1["public_key"], json!(key), "the key stays the same");
+
+    let subscription =
+        |endpoint: &str| json!({ "endpoint": endpoint, "public_key": key, "auth": "BTBZMqHH6r4Tts7J_aSIgg" });
+    let refused = owner.post("push", subscription("https://127.0.0.1/latest/meta-data")).await;
+    assert_eq!(refused.0, 400, "the hub calls push services only");
+    let endpoint = "https://fcm.googleapis.com/fcm/send/conformance";
+    for _ in 0..2 {
+        assert_eq!(owner.post("push", subscription(endpoint)).await.0, 200);
+    }
+    assert_eq!(Browser::new(&owner.base).post("push", subscription(endpoint)).await.0, 401);
+
+    let wanted = async || {
+        let (_, list) = owner.get("machines").await;
+        let known = list.as_array().unwrap().iter().find(|known| known["id"] == json!(machine.id));
+        known.unwrap()["alerts"].clone()
+    };
+    assert_eq!(wanted().await, json!(true), "owners are told unless they say otherwise");
+    let path = format!("machines/{}/alerts", machine.id);
+    assert_eq!(owner.patch(&path, json!({ "enabled": false })).await.0, 200);
+    assert_eq!(wanted().await, json!(false));
+    assert_eq!(owner.patch("machines/unknown/alerts", json!({ "enabled": true })).await.0, 404);
+
+    // A bell does not disturb what else the machine says.
+    let mut service = machine.connect().await.unwrap();
+    let mut browser = owner.socket(&format!("/ws/machines/{}", machine.id)).await.unwrap();
+    assert!(matches!(browser.message().await, ServiceMessage::MachineStatus { online: true, .. }));
+    let bell = Bell { session: "tmux:$1@1".into(), name: "work".into(), seen_by: Vec::new() };
+    service.send(&MachineMessage::Bell(bell)).await;
+    browser.send(&BrowserMessage::ListSessions { request_id: 1 }).await;
+    let (channel, ..) = service.request().await;
+    let body = ServiceMessage::Closed { request_id: 1 };
+    service.send(&MachineMessage::Event { channel, body: body.clone() }).await;
+    assert_eq!(browser.message().await, body);
+
+    assert_eq!(owner.patch(&path, json!({ "enabled": true })).await.0, 200);
+    assert_eq!(owner.delete_with("push", json!({ "endpoint": endpoint })).await.0, 200);
 }
 
 async fn additional_passkeys(origin: &str, owner: Browser) -> Browser {

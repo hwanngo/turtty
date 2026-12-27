@@ -241,3 +241,72 @@ test("shows which sessions rang, what they run, and spares hidden terminals", as
   await waiting.click();
   await expect(waiting.getByRole("img", { name: "Bell" })).toHaveCount(0, { timeout: 12_000 });
 });
+
+test("asks for notifications, shows them and opens their session", async ({ owner }) => {
+  await owner.context().grantPermissions(["notifications"]);
+  // Headless Chromium says "denied" whatever was granted, and cannot reach a push service, so these
+  // answers are made up. The hub would only call the service for a bell, and none rings here.
+  await owner.addInitScript(() => {
+    Object.defineProperty(Notification, "permission", { value: "granted" });
+    Notification.requestPermission = () => Promise.resolve("granted");
+    let current: PushSubscription | null = null;
+    const pair = crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+    PushManager.prototype.getSubscription = () => Promise.resolve(current);
+    PushManager.prototype.subscribe = async (options) => {
+      const point = await crypto.subtle.exportKey("raw", (await pair).publicKey);
+      const base64 = String(options?.applicationServerKey).replaceAll("-", "+").replaceAll("_", "/");
+      const key = Uint8Array.from(atob(base64), (letter) => letter.charCodeAt(0)).buffer;
+      current = {
+        endpoint: "https://fcm.googleapis.com/fcm/send/test",
+        options: { applicationServerKey: key, userVisibleOnly: true },
+        getKey: (name: string) => (name === "auth" ? new Uint8Array(16).buffer : point),
+        unsubscribe: () => {
+          current = null;
+          return Promise.resolve(true);
+        },
+      } as unknown as PushSubscription;
+      return current;
+    };
+  });
+  await newSession(owner, "alarm");
+  const link = await owner.evaluate(() => location.hash);
+  await owner.reload();
+  await owner.getByRole("button", { name: "Settings" }).click();
+  await owner.getByRole("button", { name: "Turn on" }).click();
+  await expect(owner.getByText("On for this device.")).toBeVisible();
+  await expect(owner.getByText("Turned on notifications on a device")).toHaveCount(0);
+
+  // Delivers a message as the push service would.
+  const [, , machine, session] = link.split("/").map(decodeURIComponent);
+  const worker = owner.context().serviceWorkers()[0] ?? (await owner.context().waitForEvent("serviceworker"));
+  const data = JSON.stringify({ machine, session, title: "alarm", body: "studio", at: 1_800_000_000 });
+  // As text, because the types of service workers clash with those of pages.
+  const shown = await worker.evaluate(`(async () => {
+    const done = [];
+    const deliver = (event, more = {}) => {
+      Object.assign(event, { waitUntil: (work) => done.push(work) }, more);
+      self.dispatchEvent(event);
+    };
+    let shown;
+    self.registration.showNotification = async (title, options) => void (shown = { title, ...options });
+    deliver(new PushEvent("push", { data: ${JSON.stringify(data)} }));
+    await Promise.all(done);
+    deliver(new Event("notificationclick"), { notification: { ...shown, close: () => undefined } });
+    // Without a real click, the window is not brought to the front.
+    await Promise.allSettled(done);
+    return { title: shown.title, body: shown.body };
+  })()`);
+  expect(shown).toEqual({ title: "alarm", body: "studio" });
+  await expect(terminal(owner)).toHaveAttribute("data-state", "live");
+  expect(await owner.evaluate(() => location.hash)).toBe(link);
+
+  await owner.getByRole("button", { name: "Settings" }).click();
+  await expect(owner.getByText("Turned on notifications on a device")).toHaveCount(1);
+  await owner.getByRole("button", { name: "Turn off" }).click();
+  await expect(owner.getByRole("button", { name: "Turn on" })).toBeVisible();
+
+  await owner.getByRole("navigation").getByRole("link", { name: /^Online/ }).click();
+  await owner.getByRole("radio", { name: "Off", exact: true }).check({ force: true });
+  await owner.reload();
+  await expect(owner.getByRole("radio", { name: "Off", exact: true })).toBeChecked();
+});

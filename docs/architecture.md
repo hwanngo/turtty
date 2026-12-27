@@ -32,6 +32,10 @@ Input has no acknowledgements. If more than 1 MiB waits for a program that is no
 
 While old output is replayed, the terminal emulator may answer old queries. Those answers are dropped, or they would arrive as typed text.
 
+## Notifications
+
+The service looks for bells: every 5 seconds it asks tmux which windows have rung, and it scans the output of terminals that nobody can see. It reports a bell to the hub with the people who have the session on screen. The hub picks everyone else who may see the machine and wants to know, encrypts a message for each of their browsers (RFC 8291), and sends it to the browser's push service with its own key (RFC 8292). Nothing is queued or retried: the push service keeps a message for up to 4 hours, and a newer one for the same session replaces it. The browser wakes `web/public/sw.js`, which shows the notification. That worker does nothing else and caches nothing.
+
 ## Reconnecting
 
 Both sides ping every 25 seconds and reconnect with random, growing delays up to 30 seconds. A browser retries at once when it comes back online or to the foreground. The hub holds no terminal state, so restarting it loses nothing.

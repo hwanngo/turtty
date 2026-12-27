@@ -4,6 +4,7 @@ import { useDirectory } from "./directory";
 import { useT } from "./i18n";
 import { setPrefs, usePrefs } from "./prefs";
 import type { SessionInfo } from "./protocol";
+import { followNotifications, renewPush } from "./push";
 import { go, machineLink, parseRoute, useHash } from "./route";
 import { TerminalPane } from "./terminal/TerminalPane";
 import { AddMachine, NewSession } from "./ui/Dialogs";
@@ -109,6 +110,11 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
     const timer = setInterval(() => document.visibilityState === "visible" && refresh(), every);
     return () => clearInterval(timer);
   }, [refresh, waiting]);
+
+  useEffect(() => {
+    void renewPush().catch(() => undefined);
+    return followNotifications();
+  }, []);
 
   const ids = useMemo(() => machines?.map((machine) => machine.id) ?? [], [machines]);
   const { directory, views } = useDirectory(ids, refused);

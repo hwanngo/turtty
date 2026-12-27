@@ -5,7 +5,7 @@ import type { Role } from "../protocol";
 import { go } from "../route";
 import { OperatorWarning, RoleSelect, ShareMachine } from "./Dialogs";
 import { List, Page, Row, Section } from "./Page";
-import { Avatar, Button, Confirm, Dialog, Field, Icon, Problem, StatusDot, When, useAction } from "./kit";
+import { Avatar, Button, Choice, Confirm, Dialog, Field, Icon, Problem, StatusDot, When, useAction } from "./kit";
 import { PendingInvites } from "./PendingInvites";
 import { useLoad } from "./useLoad";
 
@@ -38,6 +38,7 @@ export function MachinePage({ machine, me, onChanged }: { machine: Machine; me: 
           </div>
         ))}
       </dl>
+      <Alerts machine={machine} onChanged={onChanged} />
       {owner ? (
         <OwnerTools machine={machine} onChanged={onChanged} />
       ) : (
@@ -65,6 +66,31 @@ export function MachinePage({ machine, me, onChanged }: { machine: Machine; me: 
         </Confirm>
       )}
     </Page>
+  );
+}
+
+function Alerts({ machine, onChanged }: { machine: Machine; onChanged: () => void }) {
+  const t = useT();
+  const [enabled, setEnabled] = useState(machine.alerts);
+  const { error, run } = useAction();
+  const change = (value: boolean) => {
+    setEnabled(value);
+    void run(() => api.setAlerts(machine.id, value)).then((ok) => (ok ? onChanged() : setEnabled(!value)));
+  };
+  return (
+    <Section title={t.notifications} detail={t.machineAlertsDetail}>
+      <Choice
+        compact
+        label={t.machineAlerts}
+        value={enabled ? 1 : 0}
+        options={[
+          { value: 1, name: t.on },
+          { value: 0, name: t.off },
+        ]}
+        onChange={(value) => change(value === 1)}
+      />
+      <Problem>{error}</Problem>
+    </Section>
   );
 }
 

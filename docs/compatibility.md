@@ -40,6 +40,21 @@ Version 3.2 or later. Existing sessions appear in the web app, and new ones are 
 - **Icons** from Nerd Fonts are included, so nothing has to be installed on the device you browse from.
 - **Scrollback** belongs to tmux. The browser keeps only what it received since the terminal was opened.
 
+## Notifications
+
+Turn them on in Settings, separately on each device. When a tmux session rings the bell and you are not looking at it, the device shows the session's and the machine's name, and tapping opens the session. Many programs ring when they need you; for any other command, add the bell yourself:
+
+```sh
+make; printf '\a'
+```
+
+- **Which machines:** your own from the start, those shared with you only if you ask for it. The switch is on each machine's page.
+- **How soon:** within about 5 seconds. A session notifies at most once a minute, a machine 30 times an hour.
+- **Not noticed:** a bell in a window that is on screen in another terminal, because tmux counts it as seen, and bells in herdr.
+- **iPhone and iPad:** iOS 16.4 or later, and only after you add the page to the home screen and open it from there.
+- **Until when:** signing out ends them on that device. A sign-in that merely expires does not.
+- The device has to reach the hub by `https://`, except on the hub's own machine.
+
 ## herdr
 
 Set `backend = "herdr"` on a preset to create native [herdr](https://github.com/herdrdev/herdr) sessions. Running herdr sessions are then listed beside those from tmux. Set `program` under `[herdr]` if it is not on the service's `PATH`:

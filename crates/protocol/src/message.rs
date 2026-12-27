@@ -213,6 +213,17 @@ pub enum MachineMessage {
         channel: u32,
         body: ServiceMessage,
     },
+    Bell(Bell),
+}
+
+/// A session rang. Meant for people who are not looking at it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bell {
+    /// As in [`SessionInfo::id`].
+    pub session: String,
+    pub name: String,
+    /// The principals who have it on their screen.
+    pub seen_by: Vec<String>,
 }
 
 #[cfg(test)]
@@ -238,6 +249,11 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&BrowserMessage::SetVisible { visible: false }).unwrap(),
             r#"{"type":"set_visible","visible":false}"#
+        );
+        let bell = Bell { session: "tmux:$3@1".into(), name: "a".into(), seen_by: vec!["u".into()] };
+        assert_eq!(
+            serde_json::to_string(&MachineMessage::Bell(bell)).unwrap(),
+            r#"{"type":"bell","session":"tmux:$3@1","name":"a","seen_by":["u"]}"#
         );
         // From a service that does not report these yet.
         let session = r#"{"id":"a","name":"b","backend":"tmux","created_at":null,"attached":0}"#;

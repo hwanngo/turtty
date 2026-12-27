@@ -2,7 +2,8 @@
 //! hubs enforce the same rules.
 
 use protocol::{
-    BrowserMessage, ErrorCode, Frame, FrameKind, HubMessage, MachineMessage, Role, ServiceMessage, close,
+    Bell, BrowserMessage, ErrorCode, Frame, FrameKind, HubMessage, MachineMessage, Role, ServiceMessage,
+    close,
 };
 
 use crate::Grant;
@@ -103,10 +104,18 @@ pub fn browser_left(grant: &Grant, channel: u32) -> String {
     })
 }
 
-/// Unwraps an event from a machine into the browser's channel and message.
-pub fn machine_text(text: &str) -> Option<(u32, String)> {
+#[derive(Debug, PartialEq, Eq)]
+pub enum FromMachine {
+    /// Send to the browser on this channel.
+    Browser(u32, String),
+    /// Pass to [`crate::Hub::ring`].
+    Bell(Bell),
+}
+
+pub fn machine_text(text: &str) -> Option<FromMachine> {
     match serde_json::from_str(text).ok()? {
-        MachineMessage::Event { channel, body } => Some((channel, encode(&body))),
+        MachineMessage::Event { channel, body } => Some(FromMachine::Browser(channel, encode(&body))),
+        MachineMessage::Bell(bell) => Some(FromMachine::Bell(bell)),
         MachineMessage::Authenticate { .. } => None,
     }
 }

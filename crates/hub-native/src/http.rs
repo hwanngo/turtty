@@ -16,9 +16,9 @@ use axum::{
     routing::{any, get},
 };
 use hub_core::{Grant, Hub, MachineChallenge, relay};
-use protocol::{HubMessage, PING, PONG, close};
+use protocol::{Bell, HubMessage, PING, PONG, close};
 use rust_embed::RustEmbed;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tower_http::compression::{
     CompressionLayer,
     predicate::{DefaultPredicate, NotForContentType, Predicate},
@@ -302,6 +302,17 @@ async fn recheck(hub: App, mut grant: Grant, peer: Peer) {
     }
 }
 
+/// Passes on one machine's bells, one at a time, for as long as the returned sender lives.
+fn ring(hub: App, machine_id: String) -> mpsc::Sender<Bell> {
+    let (sender, mut bells) = mpsc::channel(16);
+    tokio::spawn(async move {
+        while let Some(bell) = bells.recv().await {
+            hub.ring(&machine_id, &bell, now()).await;
+        }
+    });
+    sender
+}
+
 async fn machine(hub: App, machine_id: String, client: String, mut socket: WebSocket) {
     let (peer, mut outbox) = Peer::new();
     let waiting = hub.live.machine_waits(&machine_id, client, peer.clone());
@@ -333,8 +344,12 @@ async fn machine(hub: App, machine_id: String, client: String, mut socket: WebSo
     let rooms = hub.live.clone();
     let generation = rooms.machine_joined(&machine_id, peer);
     tracing::info!(machine = %machine_id, generation, "machine connected");
+    let bells = ring(hub.clone(), machine_id.clone());
     while let Next::Received(message) = next(&mut socket, &mut outbox).await {
-        rooms.from_machine(&machine_id, generation, message);
+        if let Some(bell) = rooms.from_machine(&machine_id, generation, message) {
+            // A machine that sends them faster than they can be handled loses some.
+            let _ = bells.try_send(bell);
+        }
     }
     rooms.machine_left(&machine_id, generation);
     hub.machine_seen(&machine_id, now()).await;

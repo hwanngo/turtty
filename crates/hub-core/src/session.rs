@@ -141,11 +141,15 @@ impl<D: Db, L: Live> Hub<D, L> {
     }
 
     /// Deletes one session, or all of a user's sessions along with the codes they created to let
-    /// more devices in, and closes their sockets.
+    /// more devices in, stops their notifications and closes their sockets.
     async fn end_sessions(&self, user_id: &str, session_id: Option<&str>, now: i64) -> Result<(), DbError> {
         let statements = match session_id {
-            Some(id) => vec![sql!("DELETE FROM sessions WHERE id = ?1", id)],
+            Some(id) => vec![
+                sql!("DELETE FROM sessions WHERE id = ?1", id),
+                sql!("DELETE FROM push_subscriptions WHERE session_id = ?1", id),
+            ],
             None => vec![
+                sql!("DELETE FROM push_subscriptions WHERE user_id = ?1", user_id),
                 sql!("DELETE FROM sessions WHERE user_id = ?1", user_id),
                 void_access_codes(user_id, now),
             ],

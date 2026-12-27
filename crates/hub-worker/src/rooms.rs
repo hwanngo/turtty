@@ -1,6 +1,11 @@
-use futures_util::future::join_all;
-use hub_core::{Grant, Live, Revocation, relay};
-use worker::{Headers, Method, ObjectNamespace, Request, RequestInit, Response, Result, send::SendFuture};
+use std::{pin::pin, time::Duration};
+
+use futures_util::future::{Either, join_all, select};
+use hub_core::{Grant, Live, PushRequest, Revocation, relay};
+use worker::{
+    AbortController, Delay, Fetch, Headers, Method, ObjectNamespace, Request, RequestInit, RequestRedirect,
+    Response, Result, js_sys, send::SendFuture,
+};
 
 /// Reaches the Durable Object of each machine. Only the Worker can, so an object trusts what these
 /// requests say.
@@ -9,6 +14,9 @@ pub struct Rooms(ObjectNamespace);
 pub const ORIGIN: &str = "x-origin";
 pub const GRANT: &str = "x-grant";
 pub const CLIENT: &str = "x-client";
+
+/// How long a push service may take to answer.
+const PATIENCE: Duration = Duration::from_secs(10);
 
 impl Rooms {
     pub fn new(namespace: ObjectNamespace) -> Self {
@@ -51,6 +59,28 @@ impl Rooms {
     }
 }
 
+async fn post(request: PushRequest) -> Result<u16> {
+    let headers = Headers::new();
+    for (name, value) in &request.headers {
+        headers.set(name, value)?;
+    }
+    let mut init = RequestInit::new();
+    init.with_method(Method::Post)
+        .with_headers(headers)
+        .with_redirect(RequestRedirect::Manual)
+        .with_body(Some(js_sys::Uint8Array::from(&request.body[..]).into()));
+    let request = Fetch::Request(Request::new_with_init(&request.url, &init)?);
+    let controller = AbortController::default();
+    let signal = controller.signal();
+    match select(pin!(request.send_with_signal(&signal)), pin!(Delay::from(PATIENCE))).await {
+        Either::Left((answer, _)) => Ok(answer?.status_code()),
+        Either::Right(_) => {
+            controller.abort();
+            Err("timed out".into())
+        }
+    }
+}
+
 impl Live for Rooms {
     fn online(&self, machine_ids: &[String]) -> impl Future<Output = Vec<bool>> + Send {
         SendFuture::new(async move {
@@ -65,6 +95,19 @@ impl Live for Rooms {
             for error in results.into_iter().filter_map(Result::err) {
                 worker::console_error!("could not revoke at once: {error}");
             }
+        })
+    }
+
+    fn push(&self, requests: Vec<PushRequest>) -> impl Future<Output = Vec<Option<u16>>> + Send {
+        SendFuture::new(async move {
+            join_all(requests.into_iter().map(async |request| {
+                let answer = post(request).await;
+                if let Err(error) = &answer {
+                    worker::console_error!("a push service did not answer: {error}");
+                }
+                answer.ok()
+            }))
+            .await
         })
     }
 }

@@ -98,6 +98,10 @@ export const vi: Dictionary = {
   never: "Chưa bao giờ",
   key: "Khóa",
   access: "Quyền truy cập",
+  machineAlerts: "Khi một phiên trên máy này có chuông",
+  machineAlertsDetail: "Trên mọi thiết bị mà bạn đã bật thông báo trong phần cài đặt.",
+  on: "Bật",
+  off: "Tắt",
   sharedWithYou: (owner) => `${owner} đã chia sẻ máy này với bạn.`,
   leaveMachine: "Rời khỏi máy này",
   leaveTitle: (machine) => `Rời khỏi ${machine}?`,
@@ -129,6 +133,17 @@ export const vi: Dictionary = {
   themes: { system: "Theo hệ thống", light: "Sáng", dark: "Tối" },
   languageLabel: "Ngôn ngữ",
   textSize: "Cỡ chữ terminal",
+  notifications: "Thông báo",
+  pushDetail: "Báo cho thiết bị này khi một phiên có chuông mà bạn không đang xem phiên đó.",
+  pushOn: (command) => (
+    <>Đã bật trên thiết bị này. Nhiều chương trình tự rung chuông khi cần bạn. Với lệnh khác, hãy thêm {command} vào sau lệnh.</>
+  ),
+  pushInstall:
+    "iPhone và iPad chỉ cho phép việc này với ứng dụng trên màn hình chính. Trong Safari, chạm Chia sẻ, chọn Thêm vào MH chính, rồi mở turtty từ đó.",
+  pushBlocked: "Trình duyệt đang chặn thông báo của turtty. Hãy cho phép trong phần cài đặt của trình duyệt dành cho trang này.",
+  pushUnsupported: "Trình duyệt này không hỗ trợ thông báo.",
+  turnOn: "Bật",
+  turnOff: "Tắt",
   passkeys: "Passkey",
   secondDevice: "Hãy thêm thiết bị thứ hai, để không bị khóa ngoài khi mất thiết bị này.",
   addDevice: "Thêm thiết bị",
@@ -154,6 +169,7 @@ export const vi: Dictionary = {
     change_role: "Đã đổi quyền",
     connect: "Máy đã kết nối",
     create_code: "Đã tạo liên kết",
+    enable_push: "Đã bật thông báo trên một thiết bị",
     join: "Đã tham gia một máy",
     leave: "Mất quyền vào một máy",
     open: "Đã mở một máy",
@@ -221,6 +237,10 @@ export const vi: Dictionary = {
 
   errors: {
     "Cannot reach the hub. Check your connection.": "Không kết nối được tới hub. Hãy kiểm tra mạng.",
+    "This browser does not support notifications.": "Trình duyệt này không hỗ trợ thông báo.",
+    "This browser's push service is not supported.": "Dịch vụ thông báo của trình duyệt này không được hỗ trợ.",
+    "The browser could not reach its notification service.":
+      "Trình duyệt không kết nối được tới dịch vụ thông báo của nó.",
     "This browser is too old for passkeys. Update it and try again.":
       "Trình duyệt này quá cũ để dùng passkey. Hãy cập nhật rồi thử lại.",
     "This device already has a passkey for this account.": "Thiết bị này đã có passkey cho tài khoản này.",

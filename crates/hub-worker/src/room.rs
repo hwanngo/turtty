@@ -5,8 +5,11 @@ use std::{
 };
 
 use futures_util::future::join_all;
-use hub_core::{Grant, MachineChallenge, Revocation, relay};
-use protocol::{HubMessage, PING, PONG, close};
+use hub_core::{
+    Grant, MachineChallenge, Revocation,
+    relay::{self, FromMachine},
+};
+use protocol::{Bell, HubMessage, PING, PONG, close};
 use serde::{Deserialize, Serialize};
 use worker::{
     DurableObject, Env, Request, Response, Result, State, WebSocket, WebSocketIncomingMessage, WebSocketPair,
@@ -21,6 +24,7 @@ use crate::{
 
 /// Machines ping every 25 seconds, so this allows two misses.
 const SILENCE: i64 = 70;
+const MAX_RINGING: usize = 8;
 const CHECK_EVERY: Duration = Duration::from_secs(60);
 
 const BROWSER: &str = "browser";
@@ -40,6 +44,7 @@ enum Peer {
     Authenticating,
     Machine {
         since: i64,
+        origin: String,
     },
     Browser {
         channel: u32,
@@ -68,6 +73,8 @@ pub struct Room {
     /// Bytes each user has sent since the machine last had nothing left to read. If the object is
     /// evicted, nothing was waiting.
     sent: RefCell<HashMap<String, usize>>,
+    /// Bells being passed on right now.
+    ringing: Cell<usize>,
 }
 
 impl DurableObject for Room {
@@ -76,7 +83,7 @@ impl DurableObject for Room {
         if let Ok(pair) = WebSocketRequestResponsePair::new(PING, PONG) {
             state.set_websocket_auto_response(&pair);
         }
-        Self { state, env, revocations: Cell::default(), sent: RefCell::default() }
+        Self { state, env, revocations: Cell::default(), sent: RefCell::default(), ringing: Cell::default() }
     }
 
     async fn fetch(&self, mut req: Request) -> Result<Response> {
@@ -101,7 +108,7 @@ impl DurableObject for Room {
             Peer::Pending { challenge, origin, .. } => {
                 self.authenticate(&socket, challenge, &origin, message).await
             }
-            Peer::Machine { .. } => self.relay_machine(message).await,
+            Peer::Machine { origin, .. } => self.relay_machine(message, &origin).await,
             Peer::Browser { channel, grant, origin } => {
                 self.relay_browser(&socket, channel, &grant, message);
                 self.recheck(&socket, channel, grant, &origin).await;
@@ -179,10 +186,9 @@ impl Room {
     }
 
     fn machine(&self) -> Option<WebSocket> {
-        self.state
-            .get_websockets_with_tag(MACHINE)
-            .into_iter()
-            .find(|socket| matches!(peer(socket), Peer::Machine { since } if self.is_alive(socket, since)))
+        self.state.get_websockets_with_tag(MACHINE).into_iter().find(
+            |socket| matches!(peer(socket), Peer::Machine { since, .. } if self.is_alive(socket, since)),
+        )
     }
 
     fn is_alive(&self, socket: &WebSocket, since: i64) -> bool {
@@ -210,7 +216,7 @@ impl Room {
     /// when it wakes, connects again and is announced.
     async fn drop_silent_machine(&self) {
         for socket in self.state.get_websockets_with_tag(MACHINE) {
-            if let Peer::Machine { since } = peer(&socket)
+            if let Peer::Machine { since, .. } = peer(&socket)
                 && !self.is_alive(&socket, since)
             {
                 self.left(&socket, close::RESTART).await;
@@ -330,7 +336,7 @@ impl Room {
                 end(&old, close::REPLACED);
             }
         }
-        if socket.serialize_attachment(Peer::Machine { since: now() }).is_err() {
+        if socket.serialize_attachment(Peer::Machine { since: now(), origin: origin.to_owned() }).is_err() {
             return end(socket, close::RESTART);
         }
         send(socket, &relay::encode(&HubMessage::Welcome { version }));
@@ -338,10 +344,11 @@ impl Room {
         let _ = self.schedule_check().await;
     }
 
-    async fn relay_machine(&self, message: WebSocketIncomingMessage) {
+    async fn relay_machine(&self, message: WebSocketIncomingMessage, origin: &str) {
         let (channel, text, bytes) = match message {
             WebSocketIncomingMessage::String(text) => match relay::machine_text(&text) {
-                Some((channel, text)) => (channel, text, None),
+                Some(FromMachine::Browser(channel, text)) => (channel, text, None),
+                Some(FromMachine::Bell(bell)) => return self.ring(&bell, origin).await,
                 None => return,
             },
             WebSocketIncomingMessage::Binary(bytes) => match relay::machine_binary(bytes) {
@@ -361,6 +368,18 @@ impl Room {
             return self.browser_left(&socket, channel, &grant, close::TOO_SLOW);
         }
         self.recheck(&socket, channel, grant, &origin).await;
+    }
+
+    async fn ring(&self, bell: &Bell, origin: &str) {
+        // A machine that sends them faster than they can be handled loses some.
+        if self.ringing.get() >= MAX_RINGING {
+            return;
+        }
+        self.ringing.set(self.ringing.get() + 1);
+        if let Ok(hub) = self.hub(origin) {
+            hub.ring(&self.state.id().name().unwrap_or_default(), bell, now()).await;
+        }
+        self.ringing.set(self.ringing.get() - 1);
     }
 
     fn relay_browser(

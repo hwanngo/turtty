@@ -11,7 +11,7 @@ use std::{
 };
 
 use protocol::{
-    BrowserMessage, ErrorCode, Frame, FrameKind, HubMessage, MAX_PAYLOAD, MachineMessage, Resume, Role,
+    Bell, BrowserMessage, ErrorCode, Frame, FrameKind, HubMessage, MAX_PAYLOAD, MachineMessage, Resume, Role,
     ServiceMessage, SessionInfo, TermSize,
 };
 use tokio::{
@@ -20,7 +20,8 @@ use tokio::{
 };
 
 use crate::{
-    backend::{AttachPlan, BackendError, Backends, ClientState},
+    backend::{AttachPlan, BackendError, Backends, ClientState, RungWindow},
+    bells::{BellScanner, Bells},
     pty::{PtyClient, PtyEvent},
     replay::Replay,
 };
@@ -43,6 +44,10 @@ pub struct Limits {
     pub hidden_flush: Duration,
     /// How often to compare attached clients with the backend's view.
     pub reconcile: Duration,
+    /// How often to look for bells in sessions nobody is attached to.
+    pub bells: Duration,
+    /// Shortest gap between reports of the same session's bell.
+    pub bell_quiet: Duration,
     pub max_attachments: usize,
     /// More than the connections a hub allows one person, so that some can wait to be resumed.
     pub max_attachments_per_principal: usize,
@@ -60,6 +65,8 @@ impl Default for Limits {
             flush: Duration::from_millis(33),
             hidden_flush: Duration::from_secs(5),
             reconcile: Duration::from_secs(2),
+            bells: Duration::from_secs(5),
+            bell_quiet: Duration::from_secs(60),
             max_attachments: 500,
             max_attachments_per_principal: 64,
             max_commands: 4,
@@ -84,6 +91,7 @@ pub struct Connection {
 struct Attachment {
     epoch: String,
     session: String,
+    scanner: BellScanner,
     principal: String,
     role: Role,
     size: TermSize,
@@ -136,11 +144,27 @@ struct AttachRequest {
 
 /// Results of backend commands that ran outside the engine task.
 enum Done {
-    Reply { generation: u64, channel: u32, body: ServiceMessage },
-    Sessions { generation: u64, result: Result<Vec<SessionInfo>, BackendError> },
-    Attach { request: AttachRequest, plan: Result<AttachPlan, BackendError> },
-    ClientLeft { epoch: String, session_exists: bool },
+    Reply {
+        generation: u64,
+        channel: u32,
+        body: ServiceMessage,
+    },
+    Sessions {
+        generation: u64,
+        result: Result<Vec<SessionInfo>, BackendError>,
+    },
+    Attach {
+        request: AttachRequest,
+        plan: Result<AttachPlan, BackendError>,
+    },
+    ClientLeft {
+        epoch: String,
+        session_exists: bool,
+    },
     Clients(HashMap<u32, ClientState>),
+    Rung(Result<Vec<RungWindow>, BackendError>),
+    /// A session heard in the output of one of its clients.
+    Heard(Option<SessionInfo>),
 }
 
 pub struct Engine {
@@ -155,6 +179,9 @@ pub struct Engine {
     listing: Vec<(u32, u32)>,
     /// Those that arrived meanwhile. They need a new `list`, as sessions may have changed since.
     list_next: Vec<(u32, u32)>,
+    bells: Bells,
+    /// Whether tmux is being asked about bells.
+    looking: bool,
     connection: Option<Connection>,
     /// Increases with every connection, so late results never reach a newer one.
     generation: u64,
@@ -180,6 +207,8 @@ impl Engine {
             commands: HashMap::new(),
             listing: Vec::new(),
             list_next: Vec::new(),
+            bells: Bells::default(),
+            looking: false,
             connection: None,
             generation: 0,
             next_ticket: 0,
@@ -196,6 +225,8 @@ impl Engine {
     pub async fn run(mut self, mut connections: mpsc::Receiver<Connection>) {
         let mut reconcile = tokio::time::interval(self.limits.reconcile);
         reconcile.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut bells = tokio::time::interval(self.limits.bells);
+        bells.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             let now = Instant::now();
             let sendable = self.next_sendable(now);
@@ -222,6 +253,7 @@ impl Engine {
                 }
                 () = sleep_until(deadline) => self.expire(Instant::now()),
                 _ = reconcile.tick() => self.start_reconcile(),
+                _ = bells.tick() => self.look_for_bells(),
             }
         }
     }
@@ -418,6 +450,7 @@ impl Engine {
         self.attachments.push(Attachment {
             epoch: epoch.clone(),
             session,
+            scanner: BellScanner::default(),
             principal,
             role,
             size,
@@ -466,6 +499,10 @@ impl Engine {
             PtyEvent::Output { epoch, bytes } => {
                 if let Some(attachment) = self.attachments.iter_mut().find(|a| a.epoch == epoch) {
                     attachment.replay.push(&bytes);
+                    if attachment.scanner.rings(&bytes) {
+                        let session = attachment.session.clone();
+                        self.heard(&session);
+                    }
                 }
             }
             PtyEvent::Exited { epoch } => {
@@ -522,6 +559,20 @@ impl Engine {
                 self.finish(&epoch, body);
             }
             Done::Clients(clients) => self.reconcile(&clients),
+            Done::Rung(result) => {
+                self.looking = false;
+                // After an error, what is known stays, or everything would count as new.
+                for rung in result.map(|now| self.bells.newly_rung(now)).unwrap_or_default() {
+                    if self.wants_report(&rung.session) {
+                        self.report_bell(rung.session, rung.name);
+                    }
+                }
+            }
+            Done::Heard(session) => {
+                if let Some(session) = session {
+                    self.report_bell(session.id, session.name);
+                }
+            }
         }
     }
 
@@ -564,6 +615,53 @@ impl Engine {
         }
         for (channel, size) in resized {
             self.event(channel, ServiceMessage::Resized { size });
+        }
+    }
+
+    /// While the hub is away, nothing is marked as known, so that bells are reported afterwards.
+    fn look_for_bells(&mut self) {
+        if self.connection.is_none() || self.looking {
+            return;
+        }
+        self.looking = true;
+        let (backends, done) = (self.backends.clone(), self.done_tx.clone());
+        tokio::spawn(async move {
+            let _ = done.send(Done::Rung(backends.rung().await));
+        });
+    }
+
+    /// Reports a bell heard in the output of a client. The session's name has to be looked up.
+    fn heard(&mut self, session: &str) {
+        if !session.starts_with("tmux:") || !self.wants_report(session) {
+            return;
+        }
+        let (backends, done, id) = (self.backends.clone(), self.done_tx.clone(), session.to_owned());
+        tokio::spawn(async move {
+            let sessions = backends.list().await.unwrap_or_default();
+            let _ = done.send(Done::Heard(sessions.into_iter().find(|session| session.id == id)));
+        });
+    }
+
+    fn wants_report(&mut self, session: &str) -> bool {
+        let seen_by = self.watching(session);
+        self.connection.is_some()
+            && self.bells.should_report(session, &seen_by, Instant::now(), self.limits.bell_quiet)
+    }
+
+    /// Everyone who has `session` on their screen.
+    fn watching(&self, session: &str) -> Vec<String> {
+        let watching = self.attachments.iter().filter(|a| a.session == session && a.visible);
+        let mut principals: Vec<_> =
+            watching.filter(|a| a.channel().is_some()).map(|a| a.principal.clone()).collect();
+        principals.sort_unstable();
+        principals.dedup();
+        principals
+    }
+
+    fn report_bell(&self, session: String, name: String) {
+        if let Some(connection) = &self.connection {
+            let seen_by = self.watching(&session);
+            let _ = connection.control.send(MachineMessage::Bell(Bell { session, name, seen_by }));
         }
     }
 

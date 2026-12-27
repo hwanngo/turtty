@@ -33,6 +33,15 @@ To limit what a hub can ever do on a machine, set [`max_role = "viewer"`](compat
 - One person can have 32 connections to a machine, of 100 in total. If they send faster than the machine reads, their own connection is closed, not the machine's.
 - Requests that change something must come from the hub's own page.
 
+## Notifications
+
+They pass through the push service of the browser's maker: Apple, Google, Microsoft or Mozilla. The contents, which are the names of the session and the machine, are encrypted for the browser, so the service cannot read them. It does learn that your hub sent something to your device, and when.
+
+- The hub sends only to those four, whatever address a browser gives it.
+- Whether you may still see the machine is checked again for every notification.
+- A device keeps getting them after its sign-in has expired, since they are most useful then. Signing out, signing out everywhere, and removing the passkey it signed in with all end them.
+- A lost phone can show names on its lock screen until you do one of these.
+
 ## Strangers
 
 Anyone who can reach the hub can open connections to it, so the direct hub limits what they cost:

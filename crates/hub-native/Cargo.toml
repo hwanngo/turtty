@@ -19,9 +19,15 @@ thiserror.workspace = true
 tokio.workspace = true
 tower-http = { version = "0.6", features = ["compression-gzip"] }
 tracing.workspace = true
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 
 [dev-dependencies]
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
+base64 = "0.22"
 conformance = { path = "../conformance" }
+hkdf = "0.13"
+p256 = { version = "0.14", default-features = false, features = ["alloc", "ecdh"] }
+sha2 = "0.11"
 tempfile.workspace = true
 
 [lints]

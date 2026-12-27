@@ -22,6 +22,8 @@ export interface Machine {
   owner: string;
   role: Role | "owner";
   online: boolean;
+  /** Whether this person wants notifications from it. */
+  alerts: boolean;
 }
 export interface Passkey {
   id: string;
@@ -172,6 +174,7 @@ export const api = {
   removePasskey: (key: string) => verified(() => request("DELETE", `passkeys/${id(key)}`)),
   machines: () => request<Machine[]>("GET", "machines"),
   renameMachine: (machine: string, name: string) => request("PATCH", `machines/${id(machine)}`, { name }),
+  setAlerts: (machine: string, enabled: boolean) => request("PATCH", `machines/${id(machine)}/alerts`, { enabled }),
   removeMachine: (machine: string) => verified(() => request("DELETE", `machines/${id(machine)}`)),
   members: (machine: string) => request<Member[]>("GET", `machines/${id(machine)}/members`),
   setRole: (machine: string, user: string, role: Role) =>
@@ -186,6 +189,9 @@ export const api = {
   cancelInvite: (invite: string) => request("DELETE", `invites/${id(invite)}`),
   users: () => request<Account[]>("GET", "users"),
   removeUser: (user: string) => verified(() => request("DELETE", `users/${id(user)}`)),
+  pushKey: () => request<{ public_key: string }>("GET", "push"),
+  subscribe: (body: { endpoint: string; public_key: string; auth: string }) => request("POST", "push", body),
+  unsubscribe: (endpoint: string) => request("DELETE", "push", { endpoint }),
   audit: () => request<AuditEntry[]>("GET", "audit"),
 };
 

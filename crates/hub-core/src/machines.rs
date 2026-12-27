@@ -171,14 +171,16 @@ impl<D: Db, L: Live> Hub<D, L> {
             owner_id: String,
             owner_name: String,
             role: Option<String>,
+            alerts: Option<i64>,
         }
         let rows: Vec<MachineRow> = all(
             &self.db,
             sql!(
                 "SELECT m.id, m.name, m.hostname, m.os_user, m.public_key, m.created_at, m.last_seen_at,
-                        m.owner_id, u.name AS owner_name, g.role
+                        m.owner_id, u.name AS owner_name, g.role, a.enabled AS alerts
                  FROM machines m JOIN users u ON u.id = m.owner_id
                  LEFT JOIN grants g ON g.machine_id = m.id AND g.user_id = ?1
+                 LEFT JOIN machine_alerts a ON a.machine_id = m.id AND a.user_id = ?1
                  WHERE m.owner_id = ?1 OR g.user_id IS NOT NULL
                  ORDER BY m.owner_id <> ?1, m.name COLLATE NOCASE, m.id",
                 &session.user_id
@@ -201,6 +203,7 @@ impl<D: Db, L: Live> Hub<D, L> {
                     "id": m.id, "name": m.name, "hostname": m.hostname, "os_user": m.os_user,
                     "fingerprint": fingerprint(&m.public_key), "created_at": m.created_at,
                     "last_seen_at": m.last_seen_at, "owner": m.owner_name, "role": role,
+                    "alerts": m.alerts.map_or(owned, |enabled| enabled == 1),
                     "online": online.get(index).copied().unwrap_or(false),
                 })
             })

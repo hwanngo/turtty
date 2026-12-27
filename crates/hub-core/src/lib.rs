@@ -3,6 +3,7 @@
 //! This crate performs no I/O. A hub supplies a [`Db`] and a [`Live`] implementation, turns its
 //! HTTP requests into [`Request`]s, and applies the relay functions in [`relay`] to its sockets.
 
+mod alerts;
 mod api;
 mod auth;
 mod codes;
@@ -12,17 +13,19 @@ pub mod relay;
 mod session;
 mod sharing;
 mod util;
+mod webpush;
 
 pub use api::{ApiError, Method, Request, Response, client_key};
 pub use codes::{CodeKind, new_setup_code};
 pub use db::{Db, DbError, Row, Statement, Value};
 pub use machines::MachineChallenge;
 pub use session::Grant;
+pub use webpush::PushRequest;
 
 use protocol::Role;
 use webauthn_rs::prelude::{Url, Webauthn, WebauthnBuilder, WebauthnError};
 
-/// The live sockets of a hub, which this crate cannot reach by itself.
+/// The network around a hub, which this crate cannot reach by itself.
 pub trait Live: Send + Sync {
     /// Whether each machine currently has a healthy connection, in the order given.
     fn online(&self, machine_ids: &[String]) -> impl Future<Output = Vec<bool>> + Send;
@@ -30,6 +33,10 @@ pub trait Live: Send + Sync {
     /// Closes every socket that `revocation` covers. Failures are tolerated, because grants are
     /// rechecked every [`Grant::MAX_AGE`] seconds.
     fn revoke(&self, revocation: &Revocation) -> impl Future<Output = ()> + Send;
+
+    /// Sends notifications all at once. Returns the HTTP status of each, in the order given, or
+    /// `None` where there was no answer within a few seconds.
+    fn push(&self, requests: Vec<PushRequest>) -> impl Future<Output = Vec<Option<u16>>> + Send;
 }
 
 /// Sockets to close on one machine. An empty filter means all browsers.

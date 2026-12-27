@@ -2,6 +2,7 @@ import { useState } from "react";
 import { type Account, type NewCode, type Passkey, type User, api } from "../api";
 import { dictionaries, useLocale, useT } from "../i18n";
 import { FONT_SIZES, LOCALES, type Theme, setPrefs, usePrefs } from "../prefs";
+import { type PushState, forgetPush, pushState, turnOffPush, turnOnPush } from "../push";
 import { inviteLink } from "./Dialogs";
 import { List, Page, Row, Section } from "./Page";
 import { Avatar, Badge, Button, Choice, Confirm, CopyText, Dialog, Problem, When, useAction } from "./kit";
@@ -12,7 +13,10 @@ export function Settings({ user, version, onSignedOut }: { user: User; version: 
   const t = useT();
   const { error, run } = useAction();
   const signOut = (everywhere: boolean) =>
-    void run(() => api.signOut(everywhere)).then((ok) => ok && onSignedOut());
+    void run(async () => {
+      await api.signOut(everywhere);
+      await forgetPush().catch(() => undefined);
+    }).then((ok) => ok && onSignedOut());
   return (
     <Page title={t.settings}>
       <div className="grid gap-2">
@@ -34,6 +38,7 @@ export function Settings({ user, version, onSignedOut }: { user: User; version: 
         <Problem>{error}</Problem>
       </div>
       <Appearance />
+      <Notifications />
       <Passkeys />
       {user.is_admin && <People me={user.id} />}
       <Activity />
@@ -80,6 +85,36 @@ function Appearance() {
           onChange={(value) => setPrefs({ fontSize: value })}
         />
       </div>
+    </Section>
+  );
+}
+
+function Notifications() {
+  const t = useT();
+  const { data: state, error, reload } = useLoad<PushState>(pushState);
+  const action = useAction();
+  const change = (run: () => Promise<void>) => void action.run(run).then(reload);
+  const problems = { blocked: t.pushBlocked, install: t.pushInstall, unsupported: t.pushUnsupported };
+  return (
+    <Section
+      title={t.notifications}
+      detail={state && state in problems ? problems[state as keyof typeof problems] : t.pushDetail}
+      action={
+        state === "on" ? (
+          <Button disabled={action.busy} onClick={() => change(turnOffPush)}>
+            {t.turnOff}
+          </Button>
+        ) : (
+          state === "off" && (
+            <Button disabled={action.busy} onClick={() => change(turnOnPush)}>
+              {t.turnOn}
+            </Button>
+          )
+        )
+      }
+    >
+      <Problem>{error ?? action.error}</Problem>
+      {state === "on" && <p className="text-sm">{t.pushOn(<code>printf &apos;\a&apos;</code>)}</p>}
     </Section>
   );
 }

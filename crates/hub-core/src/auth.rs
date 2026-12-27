@@ -163,12 +163,22 @@ impl<D: Db, L: Live> Hub<D, L> {
                 &code.id,
                 &id
             ));
-            statements.push(sql!(
-                "DELETE FROM sessions
-                 WHERE user_id = ?1 AND EXISTS (SELECT 1 FROM passkeys WHERE id = ?2)",
-                &user_id,
-                &id
-            ));
+            for delete in [
+                sql!(
+                    "DELETE FROM sessions
+                     WHERE user_id = ?1 AND EXISTS (SELECT 1 FROM passkeys WHERE id = ?2)",
+                    &user_id,
+                    &id
+                ),
+                sql!(
+                    "DELETE FROM push_subscriptions
+                     WHERE user_id = ?1 AND EXISTS (SELECT 1 FROM passkeys WHERE id = ?2)",
+                    &user_id,
+                    &id
+                ),
+            ] {
+                statements.push(delete);
+            }
         }
         statements.push(code.consume(req.now));
         let changed = self.db.execute(statements).await?;

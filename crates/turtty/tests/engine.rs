@@ -3,8 +3,8 @@
 use std::{ffi::OsString, os::unix::fs::PermissionsExt, process::Command, time::Duration};
 
 use protocol::{
-    BrowserMessage, ErrorCode, Frame, FrameKind, HubMessage, MachineMessage, Resume, Role, ServiceMessage,
-    TermSize,
+    Bell, BrowserMessage, ErrorCode, Frame, FrameKind, HubMessage, MachineMessage, Resume, Role,
+    ServiceMessage, TermSize,
 };
 use tokio::{
     sync::mpsc,
@@ -128,11 +128,25 @@ impl Hub {
         self.send_as(channel, Role::Operator, "owner", body).await;
     }
 
+    async fn control(&mut self) -> MachineMessage {
+        timeout(WAIT, self.control.recv()).await.expect("a message in time").expect("engine is running")
+    }
+
     async fn event(&mut self) -> (u32, ServiceMessage) {
-        match timeout(WAIT, self.control.recv()).await.expect("an event in time").expect("engine is running")
-        {
-            MachineMessage::Event { channel, body } => (channel, body),
-            other => panic!("unexpected {other:?}"),
+        loop {
+            match self.control().await {
+                MachineMessage::Event { channel, body } => return (channel, body),
+                MachineMessage::Bell(_) => {}
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+    }
+
+    async fn bell(&mut self) -> Bell {
+        loop {
+            if let MachineMessage::Bell(bell) = self.control().await {
+                return bell;
+            }
         }
     }
 
@@ -618,4 +632,36 @@ async fn a_hidden_terminal_gets_output_rarely_and_loses_none() {
     let shown = Instant::now();
     hub.read_until(1, &mut offset, "back", true).await;
     assert!(shown.elapsed() < Duration::from_millis(900), "took {:?}", shown.elapsed());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reports_bells_with_and_without_anybody_attached() {
+    let server = Server::new("bells");
+    let limits = Limits { bells: Duration::from_millis(200), ..Limits::default() };
+    let mut hub = Hub::connect(&server.engine(limits, Role::Operator)).await;
+    let session = server.id("work-long");
+    // The first look only learns what rang before.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let ring = || server.tmux(&["send-keys", "-t", "=work-long:", "printf '\\a'", "Enter"]);
+    let expected = |seen_by: &[&str]| Bell {
+        session: session.clone(),
+        name: "work-long".into(),
+        seen_by: seen_by.iter().map(ToString::to_string).collect(),
+    };
+    ring();
+    assert_eq!(hub.bell().await, expected(&[]));
+
+    // tmux does not flag a window that a client shows, so this comes from the client's output.
+    hub.attach(1, &session, None).await;
+    let mut offset = 0;
+    hub.input(1, "echo rea''dy\r").await;
+    hub.read_until(1, &mut offset, "ready", true).await;
+    ring();
+    assert_eq!(hub.bell().await, expected(&["owner"]));
+    hub.send(1, BrowserMessage::SetVisible { visible: false }).await;
+    ring();
+    assert_eq!(hub.bell().await, expected(&[]), "whoever has just looked away is told");
+    ring();
+    let again = timeout(Duration::from_secs(2), hub.bell()).await;
+    assert!(again.is_err(), "one report a minute: {again:?}");
 }
