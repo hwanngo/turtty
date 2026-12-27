@@ -120,7 +120,7 @@ impl Backends {
             }
             PresetKind::Herdr => {
                 let herdr = self.herdr.as_ref().ok_or_else(|| BackendError::Failed("herdr is off".into()))?;
-                if herdr.exists(&format!("herdr:{name}")).await {
+                if herdr.exists(&format!("herdr:{name}")).await? {
                     return Err(BackendError::AlreadyExists);
                 }
                 let _client = crate::pty::Background::spawn(&herdr.create_command(name))
@@ -137,7 +137,8 @@ impl Backends {
         }
     }
 
-    pub async fn exists(&self, session: &str) -> bool {
+    /// An error means that nobody knows, not that the session has ended.
+    pub async fn exists(&self, session: &str) -> Result<bool, BackendError> {
         match self.herdr_for(session) {
             Some(herdr) => herdr.exists(session).await,
             None => self.tmux.exists(session).await,

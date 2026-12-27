@@ -189,6 +189,13 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
   }, [fontSize, machine, session, refused]);
 
   useEffect(() => {
+    const show = () => handle.current?.attachment.show(active && document.visibilityState === "visible");
+    show();
+    document.addEventListener("visibilitychange", show);
+    return () => document.removeEventListener("visibilitychange", show);
+  }, [active, machine, session, refused]);
+
+  useEffect(() => {
     // On a phone, focusing would open the keyboard before anybody asked to type.
     if (active && !matchMedia("(pointer: coarse)").matches) handle.current?.terminal.focus();
   }, [active]);

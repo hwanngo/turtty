@@ -56,6 +56,7 @@ export const en = {
   loadingSessions: "Loading sessions",
   started: (when: ReactNode) => <>Started {when}</>,
   runningNow: "Running",
+  active: (when: ReactNode) => <>Active {when}</>,
   attached: (count: number) => `${count} attached`,
   firstMachine: "Connect your first machine",
   firstMachineDetail:

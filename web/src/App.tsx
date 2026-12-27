@@ -15,7 +15,7 @@ import { Settings } from "./ui/Settings";
 import { Sidebar } from "./ui/Sidebar";
 import { Join, SignIn } from "./ui/Welcome";
 import type { Command } from "./ui/commands";
-import { Button, Confirm, IconButton, Problem } from "./ui/kit";
+import { BellDot, Button, Confirm, IconButton, Problem } from "./ui/kit";
 
 /** Only for newly shared machines; whether one is online arrives over its connection. */
 const MACHINES_EVERY = 60_000;
@@ -182,6 +182,7 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
           machines={machines}
           views={views}
           current={here}
+          ringing={ringing}
           problem={problem}
           onAdd={() => setAdding(true)}
           onSearch={() => setSearching(true)}
@@ -219,7 +220,7 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
                     <span className="truncate font-medium">{name}</span>
                     {machines.length > 1 && <span className="hidden truncate text-soft wide:block">{where}</span>}
                     {ringing.has(key) && key !== active && (
-                      <span className="size-2 shrink-0 rounded-full bg-warn" role="img" aria-label={t.bell} />
+                      <BellDot />
                     )}
                   </a>
                   <IconButton
@@ -261,7 +262,13 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
                   </Page>
                 ))}
               {home && (
-                <Overview machines={machines} views={views} onAdd={() => setAdding(true)} onCreate={setCreating} />
+                <Overview
+                  machines={machines}
+                  views={views}
+                  ringing={ringing}
+                  onAdd={() => setAdding(true)}
+                  onCreate={setCreating}
+                />
               )}
             </div>
           )}

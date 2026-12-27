@@ -40,6 +40,15 @@ pub struct SessionInfo {
     pub created_at: Option<u64>,
     /// Clients attached by any means, including local terminals.
     pub attached: u32,
+    /// Whether a window rang the bell since somebody last looked at it.
+    #[serde(default)]
+    pub bell: bool,
+    /// The program in the foreground of the current pane.
+    #[serde(default)]
+    pub command: Option<String>,
+    /// Unix seconds of the last output in the current window.
+    #[serde(default)]
+    pub active_at: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,13 +61,36 @@ pub struct PresetInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum BrowserMessage {
-    ListSessions { request_id: u32 },
-    CreateSession { request_id: u32, preset: String, name: String },
-    CloseSession { request_id: u32, session: String },
-    Attach { request_id: u32, session: String, size: TermSize, resume: Option<Resume> },
+    ListSessions {
+        request_id: u32,
+    },
+    CreateSession {
+        request_id: u32,
+        preset: String,
+        name: String,
+    },
+    CloseSession {
+        request_id: u32,
+        session: String,
+    },
+    Attach {
+        request_id: u32,
+        session: String,
+        size: TermSize,
+        resume: Option<Resume>,
+    },
     Detach,
-    Resize { size: TermSize },
-    Ack { offset: u64 },
+    Resize {
+        size: TermSize,
+    },
+    Ack {
+        offset: u64,
+    },
+    /// Whether anybody can see this terminal. If not, its output arrives rarely and in small parts.
+    /// Every attach starts out visible.
+    SetVisible {
+        visible: bool,
+    },
 }
 
 impl BrowserMessage {
@@ -66,7 +98,11 @@ impl BrowserMessage {
     pub fn required_role(&self) -> Role {
         match self {
             Self::CreateSession { .. } | Self::CloseSession { .. } | Self::Resize { .. } => Role::Operator,
-            Self::ListSessions { .. } | Self::Attach { .. } | Self::Detach | Self::Ack { .. } => Role::Viewer,
+            Self::ListSessions { .. }
+            | Self::Attach { .. }
+            | Self::Detach
+            | Self::Ack { .. }
+            | Self::SetVisible { .. } => Role::Viewer,
         }
     }
 
@@ -76,7 +112,7 @@ impl BrowserMessage {
             | Self::CreateSession { request_id, .. }
             | Self::CloseSession { request_id, .. }
             | Self::Attach { request_id, .. } => Some(*request_id),
-            Self::Detach | Self::Resize { .. } | Self::Ack { .. } => None,
+            Self::Detach | Self::Resize { .. } | Self::Ack { .. } | Self::SetVisible { .. } => None,
         }
     }
 }
@@ -199,6 +235,14 @@ mod tests {
         let parsed: BrowserMessage =
             serde_json::from_str(r#"{"type":"ack","offset":9,"future":true}"#).unwrap();
         assert_eq!(parsed, BrowserMessage::Ack { offset: 9 });
+        assert_eq!(
+            serde_json::to_string(&BrowserMessage::SetVisible { visible: false }).unwrap(),
+            r#"{"type":"set_visible","visible":false}"#
+        );
+        // From a service that does not report these yet.
+        let session = r#"{"id":"a","name":"b","backend":"tmux","created_at":null,"attached":0}"#;
+        let session: SessionInfo = serde_json::from_str(session).unwrap();
+        assert_eq!((session.bell, session.command, session.active_at), (false, None, None));
     }
 
     #[test]

@@ -38,6 +38,9 @@ pub struct Limits {
     pub retain: Duration,
     /// Shortest gap between small output frames of one attachment.
     pub flush: Duration,
+    /// Shortest gap between output frames, small or not, of an attachment nobody can see. What
+    /// waits longer slows down its own tmux client, as with a browser that does not keep up.
+    pub hidden_flush: Duration,
     /// How often to compare attached clients with the backend's view.
     pub reconcile: Duration,
     pub max_attachments: usize,
@@ -55,6 +58,7 @@ impl Default for Limits {
             total_window: 256 * 1024,
             retain: Duration::from_secs(120),
             flush: Duration::from_millis(33),
+            hidden_flush: Duration::from_secs(5),
             reconcile: Duration::from_secs(2),
             max_attachments: 500,
             max_attachments_per_principal: 64,
@@ -90,6 +94,8 @@ struct Attachment {
     next: u64,
     /// The hub channel, or the time the browser left.
     link: Link,
+    /// Whether anybody can see it.
+    visible: bool,
     last_sent: Instant,
 }
 
@@ -311,6 +317,11 @@ impl Engine {
                     attachment.client.resize(attachment.size);
                 }
             }
+            BrowserMessage::SetVisible { visible } => {
+                if let Some(attachment) = self.on_channel(channel) {
+                    attachment.visible = visible;
+                }
+            }
             BrowserMessage::Ack { offset } => {
                 if let Some(attachment) = self.on_channel(channel) {
                     // Nothing past `next` was sent, so acknowledging it is a protocol violation.
@@ -363,6 +374,7 @@ impl Engine {
         attachment.client.return_credit(released);
         attachment.next = resume.offset;
         attachment.link = Link::Connected(channel);
+        attachment.visible = true;
         if !attachment.follows_session && attachment.size != size {
             attachment.size = size;
             attachment.client.resize(size);
@@ -414,6 +426,7 @@ impl Engine {
             replay: Replay::default(),
             next: 0,
             link: Link::Connected(channel),
+            visible: true,
             last_sent: now.checked_sub(self.limits.flush).unwrap_or(now),
         });
         self.event(
@@ -467,7 +480,10 @@ impl Engine {
     fn client_left(&self, epoch: String, session: String) {
         let (backends, done) = (self.backends.clone(), self.done_tx.clone());
         tokio::spawn(async move {
-            let session_exists = backends.exists(&session).await;
+            let session_exists = backends.exists(&session).await.unwrap_or_else(|error| {
+                tracing::warn!(%error, "could not check whether a session still exists");
+                true
+            });
             let _ = done.send(Done::ClientLeft { epoch, session_exists });
         });
     }
@@ -567,7 +583,9 @@ impl Engine {
         let room = window.saturating_sub(attachment.in_flight());
         let waiting = attachment.replay.end() - attachment.next;
         let bytes = room.min(waiting).min(MAX_PAYLOAD as u64) as usize;
-        let ready = if bytes == MAX_PAYLOAD {
+        let ready = if !attachment.visible {
+            attachment.last_sent + self.limits.hidden_flush
+        } else if bytes == MAX_PAYLOAD {
             attachment.last_sent
         } else {
             attachment.last_sent + self.limits.flush

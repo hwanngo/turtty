@@ -8,7 +8,11 @@ use super::{AttachCommand, AttachPlan, BackendError, ClientState, run};
 const ID_PREFIX: &str = "tmux:";
 /// tmux numbers sessions from `$0` again after its server restarts, so an ID also carries the
 /// creation time. Otherwise an old browser tab could open an unrelated session.
-const SESSION_FORMAT: &str = "#{session_id}@#{session_created} #{session_attached} #{session_name}";
+///
+/// Only the name may contain spaces, so it comes last. `session_alerts` lists windows such as `1!,2#`,
+/// where `!` is a bell.
+const SESSION_FORMAT: &str = "#{session_id}@#{session_created} #{session_attached} #{window_activity} \
+     #{session_alerts} #{s/ /_/:pane_current_command} #{session_name}";
 
 #[derive(Debug, Clone)]
 pub struct Tmux {
@@ -80,7 +84,7 @@ impl Tmux {
 
     pub async fn close(&self, session: &str) -> Result<(), BackendError> {
         let id = tmux_id(session)?;
-        if !self.exists(session).await {
+        if !self.exists(session).await? {
             return Err(BackendError::NotFound);
         }
         let mut command = self.command();
@@ -88,13 +92,13 @@ impl Tmux {
         run(command).await.map(drop)
     }
 
-    pub async fn exists(&self, session: &str) -> bool {
-        self.list().await.is_ok_and(|sessions| sessions.iter().any(|s| s.id == session))
+    pub async fn exists(&self, session: &str) -> Result<bool, BackendError> {
+        Ok(self.list().await?.iter().any(|s| s.id == session))
     }
 
     pub async fn plan_attach(&self, session: &str, role: Role) -> Result<AttachPlan, BackendError> {
         let id = tmux_id(session)?;
-        if !self.exists(session).await {
+        if !self.exists(session).await? {
             return Err(BackendError::NotFound);
         }
         let mut args = self.server_args.clone();
@@ -155,12 +159,24 @@ fn no_server(message: &str) -> bool {
 }
 
 fn parse_session(line: &str) -> Option<SessionInfo> {
-    let mut fields = line.splitn(3, ' ');
+    let mut fields = line.splitn(6, ' ');
     let id = fields.next().filter(|id| id.starts_with('$'))?;
     let created_at = id.split_once('@')?.1.parse().ok();
     let attached = fields.next()?.parse().ok()?;
+    let active_at = fields.next()?.parse().ok();
+    let bell = fields.next()?.contains('!');
+    let command = Some(fields.next()?.to_owned()).filter(|command| !command.is_empty());
     let name = fields.next()?.to_owned();
-    Some(SessionInfo { id: format!("{ID_PREFIX}{id}"), name, backend: "tmux".into(), created_at, attached })
+    Some(SessionInfo {
+        id: format!("{ID_PREFIX}{id}"),
+        name,
+        backend: "tmux".into(),
+        created_at,
+        attached,
+        bell,
+        command,
+        active_at,
+    })
 }
 
 /// Parses `width height status`, adding the status lines that sit outside the window.
@@ -200,12 +216,18 @@ mod tests {
 
     #[test]
     fn parses_tmux_output() {
-        let session = parse_session("$3@1700000000 2 my session").unwrap();
+        let session = parse_session("$3@1700000000 2 1700000009 0#,1!# vim my: session").unwrap();
         assert_eq!(
             (session.id.as_str(), session.name.as_str(), session.attached),
-            ("tmux:$3@1700000000", "my session", 2)
+            ("tmux:$3@1700000000", "my: session", 2)
         );
         assert_eq!(session.created_at, Some(1_700_000_000));
+        assert_eq!(
+            (session.bell, session.command.as_deref(), session.active_at),
+            (true, Some("vim"), Some(1_700_000_009))
+        );
+        let quiet = parse_session("$3@1700000000 0 1700000009   a").unwrap();
+        assert_eq!((quiet.bell, quiet.command, quiet.name.as_str()), (false, None, "a"));
         assert_eq!(parse_size("80 23 on"), Some(TermSize { cols: 80, rows: 24 }));
         assert_eq!(parse_size("80 23 off"), Some(TermSize { cols: 80, rows: 23 }));
         assert_eq!(parse_size("80 22 2"), Some(TermSize { cols: 80, rows: 24 }));

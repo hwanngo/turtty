@@ -250,12 +250,16 @@ export function CopyText({ label, text }: { label: string; text: string }) {
   );
 }
 
-/** `at` is in seconds. */
-export function When({ at }: { at: number }) {
-  const [now] = useState(() => Date.now() / 1000);
+/** `at` is in seconds. `past` hides that a machine's clock is ahead of this one. */
+export function When({ at, past = false }: { at: number; past?: boolean }) {
+  const [now, setNow] = useState(() => Date.now() / 1000);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now() / 1000), 30_000);
+    return () => clearInterval(timer);
+  }, []);
   const locale = useLocale();
   const t = useT();
-  const seconds = at - now;
+  const seconds = past ? Math.min(at - now, 0) : at - now;
   const units: [Intl.RelativeTimeFormatUnit, number][] = [
     ["day", 86_400],
     ["hour", 3_600],
@@ -266,6 +270,11 @@ export function When({ at }: { at: number }) {
     ? new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(Math.round(seconds / unit[1]), unit[0])
     : t.justNow;
   return <time title={new Date(at * 1000).toLocaleString(locale)}>{text}</time>;
+}
+
+export function BellDot() {
+  const t = useT();
+  return <span className="size-2 shrink-0 rounded-full bg-warn" role="img" aria-label={t.bell} />;
 }
 
 export function StatusDot({ online }: { online: boolean }) {

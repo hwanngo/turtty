@@ -3,24 +3,26 @@ import type { MachineView } from "../directory";
 import { useT } from "../i18n";
 import { machineLink } from "../route";
 import { Page } from "./Page";
-import { Button, Icon, Problem, StatusDot, When } from "./kit";
+import { BellDot, Button, Icon, Problem, StatusDot, When } from "./kit";
 
 interface Props {
   machines: Machine[];
   views: ReadonlyMap<string, MachineView>;
+  /** Links of open tabs whose terminal rang. */
+  ringing: ReadonlySet<string>;
   onAdd: () => void;
   onCreate: (machine: Machine) => void;
 }
 
 /** The start page on larger screens. Phones start with the list of machines itself. */
-export function Overview({ machines, views, onAdd, onCreate }: Props) {
+export function Overview({ machines, views, ringing, onAdd, onCreate }: Props) {
   const t = useT();
   if (machines.length === 0) return <Welcome onAdd={onAdd} />;
   const running = [...views.values()].reduce((sum, view) => sum + (view.online ? (view.sessions?.length ?? 0) : 0), 0);
   return (
     <Page title={t.sessions} detail={t.running(running)} wide>
       {machines.map((machine) => (
-        <MachineGroup key={machine.id} machine={machine} view={views.get(machine.id)} onCreate={onCreate} />
+        <MachineGroup key={machine.id} machine={machine} view={views.get(machine.id)} ringing={ringing} onCreate={onCreate} />
       ))}
     </Page>
   );
@@ -28,7 +30,12 @@ export function Overview({ machines, views, onAdd, onCreate }: Props) {
 
 const card = "flex min-h-24 rounded-xl border p-4 text-left transition-colors";
 
-function MachineGroup({ machine, view, onCreate }: { machine: Machine; view?: MachineView } & Pick<Props, "onCreate">) {
+interface GroupProps extends Pick<Props, "ringing" | "onCreate"> {
+  machine: Machine;
+  view: MachineView | undefined;
+}
+
+function MachineGroup({ machine, view, ringing, onCreate }: GroupProps) {
   const t = useT();
   const online = view?.connected ? view.online : machine.online;
   const sessions = view?.sessions;
@@ -63,11 +70,17 @@ function MachineGroup({ machine, view, onCreate }: { machine: Machine; view?: Ma
                 <span className="flex min-w-0 items-center gap-2">
                   <Icon name="terminal" className="size-4 text-accent" />
                   <span className="line-clamp-2 font-semibold wrap-anywhere">{session.name}</span>
+                  {(session.bell || ringing.has(machineLink(machine.id, session.id))) && <BellDot />}
                   {session.backend !== "tmux" && <span className="ml-auto text-xs text-soft">{session.backend}</span>}
                 </span>
                 <span className="flex flex-wrap justify-between gap-x-2 text-sm text-soft">
+                  {session.command && <span className="w-full truncate">{session.command}</span>}
                   <span>
-                    {session.created_at ? t.started(<When at={session.created_at} />) : t.runningNow}
+                    {session.active_at
+                      ? t.active(<When at={session.active_at} past />)
+                      : session.created_at
+                        ? t.started(<When at={session.created_at} />)
+                        : t.runningNow}
                   </span>
                   {session.attached > 0 && <span className="shrink-0">{t.attached(session.attached)}</span>}
                 </span>

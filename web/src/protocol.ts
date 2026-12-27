@@ -15,6 +15,10 @@ export interface SessionInfo {
   backend: string;
   created_at: number | null;
   attached: number;
+  /** Older services leave out the rest. */
+  bell?: boolean;
+  command?: string | null;
+  active_at?: number | null;
 }
 export interface PresetInfo {
   name: string;
@@ -28,7 +32,8 @@ export type BrowserMessage =
   | { type: "attach"; request_id: number; session: string; size: TermSize; resume: Resume | null }
   | { type: "detach" }
   | { type: "resize"; size: TermSize }
-  | { type: "ack"; offset: number };
+  | { type: "ack"; offset: number }
+  | { type: "set_visible"; visible: boolean };
 
 export type ErrorCode =
   | "forbidden"

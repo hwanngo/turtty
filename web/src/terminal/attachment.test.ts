@@ -175,3 +175,19 @@ test("reports a size that changed while attaching", () => {
   attachment.message(attached());
   expect(sent.filter((m) => m.type === "resize")).toEqual([{ type: "resize", size: shown }]);
 });
+
+test("says when nobody can see it, also after reconnecting", () => {
+  const visibility = () => sent.filter((m) => m.type === "set_visible").map((m) => m.visible);
+  attachment.message(online());
+  attachment.show(false);
+  expect(visibility()).toEqual([]);
+  attachment.message(attached());
+  expect(visibility()).toEqual([false]);
+  attachment.show(false);
+  attachment.lost();
+  attachment.message(online());
+  attachment.message(attached({ reset: false }));
+  expect(visibility()).toEqual([false, false]);
+  attachment.show(true);
+  expect(visibility()).toEqual([false, false, true]);
+});

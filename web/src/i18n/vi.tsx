@@ -50,6 +50,7 @@ export const vi: Dictionary = {
   loadingSessions: "Đang tải các phiên",
   started: (when) => <>Bắt đầu {when}</>,
   runningNow: "Đang chạy",
+  active: (when) => <>Hoạt động {when}</>,
   attached: (count) => `${count} nơi đang mở`,
   firstMachine: "Kết nối máy đầu tiên",
   firstMachineDetail:

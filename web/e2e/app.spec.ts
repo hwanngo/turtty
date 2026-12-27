@@ -205,3 +205,39 @@ test("fits a phone", async ({ hub, browser }) => {
   await expect(phone.getByRole("link", { name: "pocket" })).toBeVisible();
   await context.close();
 });
+
+test("shows which sessions rang, what they run, and spares hidden terminals", async ({ owner, hub }) => {
+  const frames = { hidden: 0 };
+  let counting = false;
+  owner.on("websocket", (socket) => socket.on("framereceived", ({ payload }) => {
+    if (counting && typeof payload !== "string") frames.hidden += 1;
+  }));
+  await newSession(owner, "busy");
+  await type(owner, "while :; do echo tick; sleep 0.05; done");
+  await expect(rows(owner)).toContainText("tick");
+  hub.tmux("new-session", "-d", "-s", "waiting", "printf '\\a'; exec sleep 300");
+
+  const nav = owner.getByRole("navigation");
+  const waiting = nav.getByRole("link", { name: "waiting" });
+  await expect(waiting.getByRole("img", { name: "Bell" })).toBeVisible({ timeout: 12_000 });
+  await expect(waiting).toContainText("sleep");
+  await nav.getByRole("link", { name: "turtty" }).click();
+  const card = owner.locator("main").getByRole("link", { name: /^waiting/ });
+  await expect(card.getByRole("img", { name: "Bell" })).toBeVisible();
+  await expect(card).toContainText("Active just now");
+
+  counting = true;
+  await owner.waitForTimeout(6_000);
+  counting = false;
+  expect(frames.hidden).toBeGreaterThan(0);
+  expect(frames.hidden).toBeLessThanOrEqual(4);
+
+  await nav.getByRole("link", { name: "busy" }).click();
+  await terminal(owner).locator("textarea").focus();
+  await owner.keyboard.press("Control+c");
+  await type(owner, "echo ba''ck");
+  await expect(rows(owner)).toContainText("back", { timeout: 3_000 });
+  // Opening the session is looking at it.
+  await waiting.click();
+  await expect(waiting.getByRole("img", { name: "Bell" })).toHaveCount(0, { timeout: 12_000 });
+});

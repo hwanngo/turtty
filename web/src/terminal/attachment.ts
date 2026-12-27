@@ -39,6 +39,7 @@ export class Attachment {
   private request = 0;
   private attached = false;
   private resetting = false;
+  private visible = true;
   private ackTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly session: string;
   private readonly screen: Screen;
@@ -90,6 +91,7 @@ export class Attachment {
         if (this.viewer) this.screen.resize(message.size);
         this.set({ kind: "live" });
         this.matchSize(message.size);
+        if (!this.visible) this.link().send({ type: "set_visible", visible: false });
         break;
       case "resized":
         if (this.viewer) this.screen.resize(message.size);
@@ -136,6 +138,13 @@ export class Attachment {
 
   resized(size: TermSize) {
     if (!this.viewer && this.attached) this.link().send({ type: "resize", size });
+  }
+
+  /** Output nobody can see arrives rarely, which spares batteries and the hub. */
+  show(visible: boolean) {
+    if (visible === this.visible) return;
+    this.visible = visible;
+    if (this.attached) this.link().send({ type: "set_visible", visible });
   }
 
   lost() {

@@ -45,6 +45,6 @@ async fn herdr_sessions_are_created_listed_attached_and_stopped() {
     assert!(matches!(backends.plan_attach("herdr:old", Role::Operator).await, Err(BackendError::NotFound)));
 
     backends.close(&session.id).await.unwrap();
-    assert!(!backends.exists(&session.id).await);
+    assert!(!backends.exists(&session.id).await.unwrap());
     assert!(matches!(backends.close(&session.id).await, Err(BackendError::NotFound)));
 }

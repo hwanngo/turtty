@@ -26,6 +26,8 @@ Each output byte has an offset. The service keeps what the browser has not ackno
 
 The browser acknowledges what it has drawn. At most 64 KiB is on its way to one browser, and 256 KiB over the whole connection; beyond that, each terminal may still have 16 KiB on its way. The service stops reading from the pseudo-terminal when it holds 512 KiB, so a slow browser slows down its own client instead of filling memory, and no output is thrown away. Other clients are unaffected. This also bounds what the hub has to hold.
 
+A browser says when nobody can see a terminal. It then gets one frame every 5 seconds instead of up to 30 or more a second, which spares batteries and, on Cloudflare, requests. The client stays attached, so nothing has to be redrawn, a session with `destroy-unattached` survives, and a bell still arrives, if later.
+
 Input has no acknowledgements. If more than 1 MiB waits for a program that is not reading, the terminal is disconnected. Dropping only what does not fit would join unrelated pieces of text.
 
 While old output is replayed, the terminal emulator may answer old queries. Those answers are dropped, or they would arrive as typed text.

@@ -78,7 +78,7 @@ impl Herdr {
         let id = format!("{ID_PREFIX}{name}");
         let deadline = Instant::now() + START_TIMEOUT;
         while Instant::now() < deadline {
-            if self.exists(&id).await {
+            if self.exists(&id).await.unwrap_or(false) {
                 return Ok(info(name));
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -88,7 +88,7 @@ impl Herdr {
 
     pub async fn close(&self, session: &str) -> Result<(), BackendError> {
         let name = session_name(session)?;
-        if !self.exists(session).await {
+        if !self.exists(session).await? {
             return Err(BackendError::NotFound);
         }
         let mut command = self.command();
@@ -96,14 +96,14 @@ impl Herdr {
         super::run_for(command, STOP_TIMEOUT).await.map(drop)
     }
 
-    pub async fn exists(&self, session: &str) -> bool {
-        self.list().await.is_ok_and(|sessions| sessions.iter().any(|s| s.id == session))
+    pub async fn exists(&self, session: &str) -> Result<bool, BackendError> {
+        Ok(self.list().await?.iter().any(|s| s.id == session))
     }
 
     pub async fn plan_attach(&self, session: &str) -> Result<AttachPlan, BackendError> {
         let name = session_name(session)?;
         // Attaching would silently create a session that has ended.
-        if !self.exists(session).await {
+        if !self.exists(session).await? {
             return Err(BackendError::NotFound);
         }
         let args = ["session", "attach", name].map(OsString::from).into();
@@ -119,6 +119,9 @@ fn info(name: &str) -> SessionInfo {
         backend: "herdr".into(),
         created_at: None,
         attached: 0,
+        bell: false,
+        command: None,
+        active_at: None,
     }
 }
 

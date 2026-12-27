@@ -33,6 +33,7 @@ Version 3.2 or later. Existing sessions appear in the web app, and new ones are 
 - **Window size** follows tmux's own `window-size` option. With the default, `latest`, a window takes the size of the client used last, so your desktop terminal may shrink while you type on a phone.
 - **Viewers** never change the size and cannot type. They do see everything in the session.
 - **Mouse:** `set -g mouse on` lets you scroll and select panes. Hold Shift to select text in the browser instead, or Option on macOS.
+- **Session list:** shows the program in the front pane, the last output of the current window, and a dot when a window rang the bell. tmux clears the dot once somebody looks at that window. While a session is open anywhere, a bell in the window on screen leaves no dot, as it was seen; open tabs keep their own. The list refreshes every 10 seconds.
 - **Clipboard:** text copied inside tmux reaches the browser with `set -g set-clipboard on`. The page asks before it touches your clipboard. Programs can never read it.
 - **Keyboard:** ⌘K on macOS, or Ctrl+Shift+K elsewhere, opens a search for sessions, machines and actions, also while you type in a terminal.
 - **Text size**, theme and language are in the settings and kept per browser. The terminal itself is always dark.
@@ -88,6 +89,7 @@ To add a language, copy `web/src/i18n/en.tsx`, translate it, and register it in 
 | --- | --- |
 | Interruption after which a terminal continues where it stopped | 2 minutes. After that the screen is redrawn instead |
 | Output held for a browser that is slow or away | 512 KiB per terminal. Then its tmux client waits; nothing is lost |
+| Output of a terminal nobody can see, in another tab or a hidden window | 16 KiB every 5 seconds. The rest follows when you return |
 | Input waiting for a program that is not reading | 1 MiB per terminal. Beyond it the terminal is disconnected |
 | Connections per machine | 100, of which 32 per person. Every open terminal is one |
 | Terminals per machine | 500, of which 64 per person, including those waiting to be resumed |

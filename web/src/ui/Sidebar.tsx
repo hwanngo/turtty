@@ -4,12 +4,14 @@ import { useT } from "../i18n";
 import type { SessionInfo } from "../protocol";
 import { go, machineLink } from "../route";
 import { paletteKeys } from "./Palette";
-import { Button, Icon, IconButton, Problem, StatusDot } from "./kit";
+import { Button, BellDot, Icon, IconButton, Problem, StatusDot } from "./kit";
 
 interface Props {
   machines: Machine[];
   views: ReadonlyMap<string, MachineView>;
   current: string;
+  /** Links of open tabs whose terminal rang. */
+  ringing: ReadonlySet<string>;
   problem: string | null;
   onAdd: () => void;
   onSearch: () => void;
@@ -17,7 +19,7 @@ interface Props {
   onEnd: (machine: Machine, session: SessionInfo) => void;
 }
 
-export function Sidebar({ machines, views, current, problem, onAdd, onSearch, onCreate, onEnd }: Props) {
+export function Sidebar({ machines, views, current, ringing, problem, onAdd, onSearch, onCreate, onEnd }: Props) {
   const t = useT();
   return (
     <nav aria-label={t.machines} className="flex h-full flex-col">
@@ -47,6 +49,7 @@ export function Sidebar({ machines, views, current, problem, onAdd, onSearch, on
             machine={machine}
             view={views.get(machine.id)}
             current={current}
+            ringing={ringing}
             onCreate={onCreate}
             onEnd={onEnd}
           />
@@ -59,7 +62,7 @@ export function Sidebar({ machines, views, current, problem, onAdd, onSearch, on
   );
 }
 
-interface SectionProps extends Pick<Props, "current" | "onCreate" | "onEnd"> {
+interface SectionProps extends Pick<Props, "current" | "ringing" | "onCreate" | "onEnd"> {
   machine: Machine;
   view: MachineView | undefined;
 }
@@ -67,7 +70,7 @@ interface SectionProps extends Pick<Props, "current" | "onCreate" | "onEnd"> {
 const item =
   "flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 text-sm transition-colors hover:bg-hover aria-[current=page]:bg-hover aria-[current=page]:text-ink mouse:min-h-8.5";
 
-function MachineSection({ machine, view, current, onCreate, onEnd }: SectionProps) {
+function MachineSection({ machine, view, current, ringing, onCreate, onEnd }: SectionProps) {
   const t = useT();
   const online = view?.connected ? view.online : machine.online;
   const operator = view?.role === "operator";
@@ -101,6 +104,10 @@ function MachineSection({ machine, view, current, onCreate, onEnd }: SectionProp
                   <Icon name="terminal" className="size-4" />
                   <span className="truncate">{session.name}</span>
                   {session.backend !== "tmux" && <span className="text-xs">{session.backend}</span>}
+                  {(session.bell || ringing.has(target)) && <BellDot />}
+                  {session.command && (
+                    <span className="ml-auto max-w-2/5 shrink-0 truncate text-xs">{session.command}</span>
+                  )}
                 </a>
                 {operator && (
                   <IconButton

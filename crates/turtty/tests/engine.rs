@@ -536,3 +536,86 @@ async fn nobody_can_push_out_the_terminals_of_others() {
     let resume = Resume { epoch: first.epoch, offset: 0 };
     assert!(!hub.attach(6, &session, Some(resume)).await.reset, "the owner's terminal is still there");
 }
+
+/// A tmux that fails while the returned file exists.
+fn unreliable_tmux(dir: &std::path::Path) -> (OsString, std::path::PathBuf) {
+    let (program, broken) = (dir.join("tmux"), dir.join("broken"));
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in *list-sessions*) test -e {} && exit 1;; esac\nexec tmux \"$@\"\n",
+        broken.display()
+    );
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (program.into(), broken)
+}
+
+#[tokio::test]
+async fn a_failing_tmux_is_not_reported_as_the_end_of_a_session() {
+    let server = Server::new("unsure");
+    let dir = tempfile::tempdir().unwrap();
+    let (program, broken) = unreliable_tmux(dir.path());
+    let mut hub = Hub::connect(&server.engine_with(program, Limits::default(), Role::Operator)).await;
+    let session = server.id("work-long");
+    hub.attach(1, &session, None).await;
+    eventually("the client to register", || !server.tmux(&["list-clients"]).is_empty()).await;
+
+    std::fs::write(&broken, "").unwrap();
+    server.tmux(&["detach-client", "-s", "=work-long"]);
+    assert_eq!(hub.event().await, (1, ServiceMessage::Detached));
+    let attach = BrowserMessage::Attach { request_id: 2, session: session.clone(), size: SIZE, resume: None };
+    hub.send(1, attach).await;
+    assert!(matches!(hub.event().await.1, ServiceMessage::Error { code: ErrorCode::Backend, .. }));
+
+    std::fs::remove_file(&broken).unwrap();
+    hub.attach(1, &session, None).await;
+}
+
+#[tokio::test]
+async fn lists_what_runs_and_whether_it_rang() {
+    let server = Server::new("status");
+    let ring = "printf '\\a'; exec sleep 60";
+    server.tmux(&["new-session", "-d", "-s", "a: b c", ring]);
+    let mut hub = Hub::connect(&server.engine(Limits::default(), Role::Operator)).await;
+    let deadline = Instant::now() + WAIT;
+    loop {
+        hub.send(1, BrowserMessage::ListSessions { request_id: 1 }).await;
+        let (_, ServiceMessage::Sessions { sessions, .. }) = hub.event().await else { panic!() };
+        let [rang, quiet] = &sessions[..] else { panic!("{sessions:?}") };
+        assert!(rang.name.ends_with("b c") && quiet.name == "work-long", "{sessions:?}");
+        assert!(!quiet.bell && quiet.command.is_some() && quiet.active_at.is_some(), "{sessions:?}");
+        if rang.bell && rang.command.as_deref() == Some("sleep") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{sessions:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_hidden_terminal_gets_output_rarely_and_loses_none() {
+    let server = Server::new("hidden");
+    let limits = Limits { hidden_flush: Duration::from_secs(1), ..Limits::default() };
+    let mut hub = Hub::connect(&server.engine(limits, Role::Operator)).await;
+    hub.attach(1, &server.id("work-long"), None).await;
+    let mut offset = 0;
+    hub.input(1, "echo rea''dy\r").await;
+    hub.read_until(1, &mut offset, "ready", true).await;
+
+    hub.send(1, BrowserMessage::SetVisible { visible: false }).await;
+    hub.input(1, "while :; do echo tick; sleep 0.02; done\r").await;
+    let (end, mut frames) = (Instant::now() + Duration::from_secs(3), 0);
+    while let Ok(Some(frame)) = timeout_at(end, hub.data.recv()).await {
+        assert_eq!(frame.offset, offset, "output must be contiguous");
+        offset += frame.payload.len() as u64;
+        frames += 1;
+        hub.send(1, BrowserMessage::Ack { offset }).await;
+    }
+    assert!((1..=5).contains(&frames), "{frames} frames in 3 seconds");
+
+    hub.send(1, BrowserMessage::SetVisible { visible: true }).await;
+    hub.input(1, "\x03").await;
+    hub.input(1, "echo ba''ck\r").await;
+    let shown = Instant::now();
+    hub.read_until(1, &mut offset, "back", true).await;
+    assert!(shown.elapsed() < Duration::from_millis(900), "took {:?}", shown.elapsed());
+}
