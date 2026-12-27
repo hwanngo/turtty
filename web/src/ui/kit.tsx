@@ -16,6 +16,7 @@ const icons = {
   plus: "M12 5v14M5 12h14",
   close: "M6 6l12 12M18 6 6 18",
   back: "M15 5l-7 7 7 7",
+  down: "m7 10 5 5 5-5",
   machine: "M4 5h16v11H4zM9 20h6M12 16v4",
   settings: "M4 7h10M18 7h2M4 17h2M10 17h10M14 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M6 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
   copy: "M9 9h11v11H9zM5 15H4V4h11v1",
@@ -112,13 +113,23 @@ export function Select<T extends string>({ label, value, options, onChange }: Se
       <label htmlFor={id} className="text-sm font-medium">
         {label}
       </label>
-      <select id={id} className={fieldStyle} value={value} onChange={(event) => onChange(event.target.value as T)}>
-        {options.map((option) => (
-          <option key={option.value} value={option.value} lang={option.lang}>
-            {option.name}
-          </option>
-        ))}
-      </select>
+      <div className="relative">
+        <select
+          id={id}
+          className={`${fieldStyle} cursor-pointer appearance-none pr-10`}
+          value={value}
+          onChange={(event) => onChange(event.target.value as T)}
+        >
+          {options.map((option) => (
+            <option key={option.value} value={option.value} lang={option.lang}>
+              {option.name}
+            </option>
+          ))}
+        </select>
+        <span className="pointer-events-none absolute inset-y-0 right-2.5 grid place-items-center text-soft">
+          <Icon name="down" />
+        </span>
+      </div>
     </div>
   );
 }
