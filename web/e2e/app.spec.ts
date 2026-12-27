@@ -171,7 +171,10 @@ test("remembers the theme, text size and sidebar", async ({ owner }) => {
   await expect.poll(background).toBe("rgb(30, 30, 46)");
   await owner.emulateMedia({ colorScheme: "light" });
   await owner.getByRole("button", { name: "Settings" }).click();
-  await owner.getByRole("radio", { name: "Dark" }).check({ force: true });
+  const choose = (group: string, name: string) =>
+    owner.getByRole("group", { name: group, exact: true }).getByRole("radio", { name }).check({ force: true });
+  await choose("Theme", "Dark");
+  await choose("Terminal theme", "Light");
   await owner.getByRole("radio", { name: "18" }).check({ force: true });
   await owner.getByRole("button", { name: "Hide the sidebar" }).click();
   await owner.reload();
@@ -180,6 +183,7 @@ test("remembers the theme, text size and sidebar", async ({ owner }) => {
   await owner.getByRole("link", { name: /^look/ }).click();
   await expect(terminal(owner)).toHaveAttribute("data-state", "live");
   expect(await cell()).toBeGreaterThan(before);
+  await expect.poll(background).toBe("rgb(239, 241, 245)");
 });
 
 test("adds another machine and opens its session", async ({ owner, hub }) => {

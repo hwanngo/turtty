@@ -131,6 +131,8 @@ export const pt: Dictionary = {
   theme: "Tema",
   themes: { system: "Sistema", light: "Claro", dark: "Escuro" },
   languageLabel: "Idioma",
+  terminalTheme: "Tema do terminal",
+  sameAsApp: "Igual ao app",
   textSize: "Tamanho do texto do terminal",
   notifications: "Notificações",
   pushDetail: "Avise neste dispositivo quando o sino tocar em uma sessão que você não está vendo.",

@@ -130,6 +130,8 @@ export const vi: Dictionary = {
   theme: "Chủ đề",
   themes: { system: "Theo hệ thống", light: "Sáng", dark: "Tối" },
   languageLabel: "Ngôn ngữ",
+  terminalTheme: "Chủ đề terminal",
+  sameAsApp: "Theo ứng dụng",
   textSize: "Cỡ chữ terminal",
   notifications: "Thông báo",
   pushDetail: "Báo cho thiết bị này khi một phiên có chuông mà bạn không đang xem phiên đó.",

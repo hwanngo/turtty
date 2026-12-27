@@ -4,7 +4,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { translateError, useLocale, useT } from "../i18n";
-import { useDark, usePrefs } from "../prefs";
+import { useDarkTerminal, usePrefs } from "../prefs";
 import { MachineSocket } from "../socket";
 import { Button, Dialog, Icon, Problem } from "../ui/kit";
 import { Attachment, type AttachmentState } from "./attachment";
@@ -168,10 +168,10 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
     handle.current.fit();
   }, [fontSize, machine, session, refused]);
 
-  const dark = useDark();
+  const theme = useDarkTerminal() ? themes.dark : themes.light;
   useEffect(() => {
-    if (handle.current) handle.current.terminal.options.theme = dark ? themes.dark : themes.light;
-  }, [dark, machine, session, refused]);
+    if (handle.current) handle.current.terminal.options.theme = theme;
+  }, [theme, machine, session, refused]);
 
   // The graphics card draws without the seams between cells that HTML has on many phones. Browsers
   // allow only a few such canvases, so hidden terminals go without, as do browsers that refuse one.
@@ -239,7 +239,8 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
 
   return (
     <div
-      className={`absolute inset-0 flex flex-col bg-stage ${active ? "" : "invisible"}`}
+      className={`absolute inset-0 flex flex-col ${active ? "" : "invisible"}`}
+      style={{ background: theme.background }}
       aria-hidden={!active}
       data-state={state.kind}
       data-testid="terminal"

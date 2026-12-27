@@ -119,6 +119,8 @@ export const ja: Dictionary = {
   theme: "テーマ",
   themes: { system: "システム", light: "ライト", dark: "ダーク" },
   languageLabel: "言語",
+  terminalTheme: "ターミナルのテーマ",
+  sameAsApp: "アプリと同じ",
   textSize: "ターミナルの文字サイズ",
   notifications: "通知",
   pushDetail: "見ていないセッションでベルが鳴ったら、この端末に知らせます。",

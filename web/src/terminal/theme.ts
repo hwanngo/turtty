@@ -1,6 +1,6 @@
 import type { ITheme } from "@xterm/xterm";
 
-/** Catppuccin Latte and Mocha, https://catppuccin.com/palette. The backgrounds are also --stage in index.css. */
+/** Catppuccin Latte and Mocha, https://catppuccin.com/palette. */
 export const light: ITheme = {
   background: "#eff1f5",
   foreground: "#4c4f69",

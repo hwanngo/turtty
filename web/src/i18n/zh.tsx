@@ -117,6 +117,8 @@ export const zh: Dictionary = {
   theme: "主题",
   themes: { system: "跟随系统", light: "浅色", dark: "深色" },
   languageLabel: "语言",
+  terminalTheme: "终端主题",
+  sameAsApp: "跟随应用",
   textSize: "终端字号",
   notifications: "通知",
   pushDetail: "当会话响铃而你没有在看它时，在此设备上通知你。",

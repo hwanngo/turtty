@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { type Account, type NewCode, type Passkey, type User, api } from "../api";
 import { LANGUAGES, loadLocale, useLocale, useT } from "../i18n";
-import { FONT_SIZES, LOCALES, type Theme, setPrefs, usePrefs } from "../prefs";
+import { FONT_SIZES, LOCALES, type TerminalTheme, type Theme, setPrefs, usePrefs } from "../prefs";
 import { type PushState, forgetPush, pushState, turnOffPush, turnOnPush } from "../push";
 import { inviteLink } from "./Dialogs";
 import { List, Page, Row, Section } from "./Page";
@@ -55,7 +55,7 @@ export function Settings({ user, version, onSignedOut }: { user: User; version: 
 function Appearance() {
   const t = useT();
   const locale = useLocale();
-  const { theme, fontSize } = usePrefs();
+  const { theme, terminalTheme, fontSize } = usePrefs();
   const { error, run } = useAction();
   return (
     <Section title={t.appearance} detail={t.appearanceDetail}>
@@ -81,6 +81,17 @@ function Appearance() {
             { value: "dark", name: t.themes.dark },
           ]}
           onChange={(value) => setPrefs({ theme: value })}
+        />
+        <Choice<TerminalTheme>
+          compact
+          label={t.terminalTheme}
+          value={terminalTheme}
+          options={[
+            { value: "app", name: t.sameAsApp },
+            { value: "light", name: t.themes.light },
+            { value: "dark", name: t.themes.dark },
+          ]}
+          onChange={(value) => setPrefs({ terminalTheme: value })}
         />
         <Choice
           compact

@@ -139,6 +139,8 @@ export const en = {
   theme: "Theme",
   themes: { system: "System", light: "Light", dark: "Dark" },
   languageLabel: "Language",
+  terminalTheme: "Terminal theme",
+  sameAsApp: "Same as the app",
   textSize: "Terminal text size",
   notifications: "Notifications",
   pushDetail: "Tell this device when a session rings the bell and you are not looking at it.",
