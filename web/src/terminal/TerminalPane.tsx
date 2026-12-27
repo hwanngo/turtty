@@ -38,6 +38,8 @@ const theme = {
   cursor: "#7fdca4",
   cursorAccent: "#0a0d0d",
   selectionBackground: "#2f5143",
+  // Otherwise a white line beside the scroll bar.
+  overviewRulerBorder: "#0a0d0d",
   black: "#1b2221",
   red: "#f27a78",
   green: "#7fdca4",
@@ -91,7 +93,10 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
       cursorBlink: true,
       fontFamily,
       macOptionClickForcesSelection: true,
-      overviewRuler: { width: 8 },
+      // Programs pair colours without knowing this theme; the text gives way where nobody could read it.
+      minimumContrastRatio: 4.5,
+      // The room kept for the scroll bar. Fingers do not use one, and on a phone it costs a column.
+      overviewRuler: { width: matchMedia("(pointer: coarse)").matches ? 1 : 8 },
       scrollback: 5000,
       theme,
       linkHandler: { activate: (_, uri) => openLink(uri) },
@@ -167,6 +172,7 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
     const remeasure = () => {
       terminal.options.fontFamily = "monospace";
       terminal.options.fontFamily = fontFamily;
+      terminal.clearTextureAtlas();
     };
     document.fonts.addEventListener("loadingdone", remeasure);
     handle.current = { terminal, attachment, send, fit: refit };
@@ -187,6 +193,32 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
     handle.current.terminal.options.fontSize = fontSize;
     handle.current.fit();
   }, [fontSize, machine, session, refused]);
+
+  // The graphics card draws without the seams between cells that HTML has on many phones. Browsers
+  // allow only a few such canvases, so hidden terminals go without, as do browsers that refuse one.
+  useEffect(() => {
+    if (!active) return;
+    let canvas: { dispose: () => void } | undefined;
+    let current = true;
+    const draw = async () => {
+      const { WebglAddon } = await import("@xterm/addon-webgl");
+      if (!current || !handle.current) return;
+      const addon = new WebglAddon();
+      handle.current.terminal.loadAddon(addon);
+      canvas = addon;
+      addon.onContextLoss(() => {
+        canvas = undefined;
+        addon.dispose();
+      });
+      handle.current.fit();
+    };
+    void draw().catch(() => undefined);
+    return () => {
+      current = false;
+      // A closed terminal has disposed of it already.
+      if (handle.current) canvas?.dispose();
+    };
+  }, [active, machine, session, refused]);
 
   useEffect(() => {
     const show = () => handle.current?.attachment.show(active && document.visibilityState === "visible");
@@ -280,11 +312,7 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
         <div ref={container} className="h-full" />
       </div>
       {!viewer && (
-        <div
-          className="hidden gap-1.5 overflow-x-auto border-t border-line bg-page p-1.5 pb-[max(0.25rem,env(safe-area-inset-bottom))] pointer-coarse:flex"
-          role="toolbar"
-          aria-label={t.terminalKeys}
-        >
+        <Keys label={t.terminalKeys}>
           <Key onPress={() => press("\x1b")}>Esc</Key>
           <Key onPress={() => press("\t")}>Tab</Key>
           <Key onPress={() => holdControl(!control.current)} pressed={controlOn}>
@@ -321,7 +349,7 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
           </Key>
           <Key onPress={() => pressPage("home")}>Home</Key>
           <Key onPress={() => pressPage("end")}>End</Key>
-        </div>
+        </Keys>
       )}
       {screenText !== null && (
         <Dialog title={t.selectText} onClose={() => setScreenText(null)}>
@@ -348,6 +376,38 @@ function Banner({ children, action, delayed }: { children: ReactNode; action?: R
     >
       <span className="min-w-0 flex-1">{children}</span>
       {action}
+    </div>
+  );
+}
+
+/** One row that scrolls sideways. It fades out where more keys follow. */
+function Keys({ label, children }: { label: string; children: ReactNode }) {
+  const row = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState({ before: false, after: false });
+  const look = () => {
+    const element = row.current;
+    if (!element) return;
+    const before = element.scrollLeft > 4;
+    const after = element.scrollLeft + element.clientWidth < element.scrollWidth - 4;
+    setMore((known) => (known.before === before && known.after === after ? known : { before, after }));
+  };
+  useEffect(() => {
+    if (!row.current) return;
+    const observer = new ResizeObserver(look);
+    observer.observe(row.current);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <div className="hidden border-t border-line bg-page pointer-coarse:block">
+      <div
+        ref={row}
+        role="toolbar"
+        aria-label={label}
+        onScroll={look}
+        className={`flex gap-1.5 overflow-x-auto p-1.5 pb-[max(0.25rem,env(safe-area-inset-bottom))] ${more.before ? "mask-l-from-[calc(100%-3rem)]" : ""} ${more.after ? "mask-r-from-[calc(100%-3rem)]" : ""}`}
+      >
+        {children}
+      </div>
     </div>
   );
 }

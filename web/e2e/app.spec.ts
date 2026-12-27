@@ -1,4 +1,4 @@
-import { devices } from "@playwright/test";
+import { chromium, devices } from "@playwright/test";
 import { becomeOwner, expect, newSession, rows, terminal, test, type, withPasskeys } from "./hub";
 
 test("signs out and back in with a passkey", async ({ owner }) => {
@@ -213,7 +213,8 @@ test("shows which sessions rang, what they run, and spares hidden terminals", as
     if (counting && typeof payload !== "string") frames.hidden += 1;
   }));
   await newSession(owner, "busy");
-  await type(owner, "while :; do echo tick; sleep 0.05; done");
+  // Without the trap, a shell can miss Ctrl+C that arrives just as sleep ends.
+  await type(owner, "(trap exit INT; while :; do echo tick; sleep 0.05; done)");
   await expect(rows(owner)).toContainText("tick");
   hub.tmux("new-session", "-d", "-s", "waiting", "printf '\\a'; exec sleep 300");
 
@@ -309,4 +310,30 @@ test("asks for notifications, shows them and opens their session", async ({ owne
   await owner.getByRole("radio", { name: "Off", exact: true }).check({ force: true });
   await owner.reload();
   await expect(owner.getByRole("radio", { name: "Off", exact: true })).toBeChecked();
+});
+
+test("draws on the graphics card, and as text when that fails", async ({ hub }) => {
+  const browser = await chromium.launch({ args: [] });
+  const page = await withPasskeys(await browser.newContext());
+  await becomeOwner(page, hub);
+  await newSession(page, "canvas");
+  const canvas = terminal(page).locator(".xterm-screen > canvas:not([class])");
+  await expect(canvas).toBeVisible();
+  await expect(rows(page)).toHaveCount(0);
+  await type(page, "echo dra''wn");
+
+  await newSession(page, "second");
+  // Hidden terminals give their canvas back.
+  await expect(page.locator('[data-testid=terminal][aria-hidden="true"] .xterm-rows')).toHaveCount(1);
+  const tab = page.locator("main li").getByRole("link", { name: "canvas" });
+  await tab.click();
+  await expect(tab).toHaveAttribute("aria-current", "page");
+  await expect(rows(page)).toHaveCount(0);
+
+  // As a browser does when it runs short of memory.
+  await canvas.evaluate((lost: HTMLCanvasElement) =>
+    lost.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext(),
+  );
+  await expect(rows(page)).toContainText("drawn", { timeout: 10_000 });
+  await browser.close();
 });

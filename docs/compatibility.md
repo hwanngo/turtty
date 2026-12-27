@@ -36,7 +36,7 @@ Version 3.2 or later. Existing sessions appear in the web app, and new ones are 
 - **Session list:** shows the program in the front pane, the last output of the current window, and a dot when a window rang the bell. tmux clears the dot once somebody looks at that window. While a session is open anywhere, a bell in the window on screen leaves no dot, as it was seen; open tabs keep their own. The list refreshes every 10 seconds.
 - **Clipboard:** text copied inside tmux reaches the browser with `set -g set-clipboard on`. The page asks before it touches your clipboard. Programs can never read it.
 - **Keyboard:** ⌘K on macOS, or Ctrl+Shift+K elsewhere, opens a search for sessions, machines and actions, also while you type in a terminal.
-- **Text size**, theme and language are in the settings and kept per browser. The terminal itself is always dark.
+- **Text size**, theme and language are in the settings and kept per browser. The terminal itself is always dark, in turtty's own colours. Text that would be hard to read on its background is made lighter or darker.
 - **Icons** from Nerd Fonts are included, so nothing has to be installed on the device you browse from.
 - **Scrollback** belongs to tmux. The browser keeps only what it received since the terminal was opened.
 

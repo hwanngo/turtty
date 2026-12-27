@@ -8,5 +8,14 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   reporter: "list",
   use: { trace: "retain-on-failure" },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    {
+      name: "chromium",
+      use: {
+        ...devices["Desktop Chrome"],
+        // Terminals are then drawn as HTML, whose text the tests can read. One test turns it on again.
+        launchOptions: { args: ["--disable-3d-apis"] },
+      },
+    },
+  ],
 });
