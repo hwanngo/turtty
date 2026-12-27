@@ -19,6 +19,10 @@ use hub_core::{Grant, Hub, MachineChallenge, relay};
 use protocol::{HubMessage, PING, PONG, close};
 use rust_embed::RustEmbed;
 use tokio::sync::watch;
+use tower_http::compression::{
+    CompressionLayer,
+    predicate::{DefaultPredicate, NotForContentType, Predicate},
+};
 
 use crate::{
     Rooms, Sqlite,
@@ -41,13 +45,17 @@ struct Assets;
 pub fn router(hub: App) -> Router {
     let csp = hub_core::content_security_policy(hub.origin());
     let csp = HeaderValue::from_str(&csp).expect("an origin is a valid header value");
+    // Only for the app's own files. Answers of the API may hold secrets next to text that somebody
+    // else chose, whose compressed size would give them away. Fonts are compressed already.
+    let compression = CompressionLayer::new()
+        .compress_when(DefaultPredicate::new().and(NotForContentType::const_new("font/")));
     let secure = hub.origin().starts_with("https://");
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/api/{*path}", any(api))
         .route("/ws/machines/{id}", get(browser_socket))
         .route("/ws/agent/{id}", get(machine_socket))
-        .fallback(get(asset))
+        .fallback_service(get(asset).layer(compression))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .layer(axum::middleware::from_fn(give_up))
         .layer(axum::middleware::map_response(move |mut response: Response| {

@@ -134,3 +134,27 @@ async fn connections_that_ask_for_nothing_are_closed() {
         assert!(expected.contains(&after), "{name}: closed after {after:?}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_apps_own_files_are_compressed() {
+    let dir = tempfile::tempdir().unwrap();
+    let address = hub(dir.path()).await;
+    let answer = |path: &str| {
+        let request =
+            format!("GET {path} HTTP/1.1\r\nHost: x\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n");
+        let mut said = Vec::new();
+        connect(address, &request).read_to_end(&mut said).unwrap();
+        let said = String::from_utf8_lossy(&said).to_ascii_lowercase();
+        said.split("\r\n\r\n").next().unwrap().to_owned()
+    };
+    let api = answer("/api/state");
+    assert!(api.starts_with("http/1.1 200") && !api.contains("content-encoding"), "{api}");
+    // Without a build of the web app there is nothing to serve.
+    let page = answer("/");
+    if page.starts_with("http/1.1 200") {
+        assert!(page.contains("content-encoding: gzip") && page.contains("vary: accept-encoding"), "{page}");
+        assert!(page.contains("content-security-policy"), "{page}");
+        let icon = answer("/icon-192.png");
+        assert!(icon.starts_with("http/1.1 200") && !icon.contains("content-encoding"), "{icon}");
+    }
+}
