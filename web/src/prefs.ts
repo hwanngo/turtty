@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
@@ -33,3 +34,17 @@ export const usePrefs = create<Prefs>()(
 );
 
 export const setPrefs = (change: Partial<Prefs>) => usePrefs.setState(change);
+
+/** Whether the page is dark now: by choice, or because the device is. */
+export function useDark(): boolean {
+  const { theme } = usePrefs();
+  const system = useSyncExternalStore(
+    (changed) => {
+      const query = matchMedia("(prefers-color-scheme: dark)");
+      query.addEventListener("change", changed);
+      return () => query.removeEventListener("change", changed);
+    },
+    () => matchMedia("(prefers-color-scheme: dark)").matches,
+  );
+  return theme === "system" ? system : theme === "dark";
+}

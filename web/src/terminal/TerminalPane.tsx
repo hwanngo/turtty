@@ -4,11 +4,12 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { translateError, useLocale, useT } from "../i18n";
-import { usePrefs } from "../prefs";
+import { useDark, usePrefs } from "../prefs";
 import { MachineSocket } from "../socket";
 import { Button, Dialog, Icon, Problem } from "../ui/kit";
 import { Attachment, type AttachmentState } from "./attachment";
 import { type Arrow, type PageKey, arrowKey, clipboardOffer, pageKey, safeLink, withControl } from "./keys";
+import * as themes from "./theme";
 import { scrollByTouch } from "./touch";
 
 interface Props {
@@ -31,32 +32,6 @@ interface Status {
   state: AttachmentState;
   viewer: boolean;
 }
-
-const theme = {
-  background: "#0a0d0d",
-  foreground: "#dfe7e3",
-  cursor: "#7fdca4",
-  cursorAccent: "#0a0d0d",
-  selectionBackground: "#2f5143",
-  // Otherwise a white line beside the scroll bar.
-  overviewRulerBorder: "#0a0d0d",
-  black: "#1b2221",
-  red: "#f27a78",
-  green: "#7fdca4",
-  yellow: "#e8c37a",
-  blue: "#7eacf5",
-  magenta: "#c99cf0",
-  cyan: "#72cfd1",
-  white: "#cbd5d0",
-  brightBlack: "#6b7974",
-  brightRed: "#ff9e9a",
-  brightGreen: "#a6eec1",
-  brightYellow: "#f6dc9f",
-  brightBlue: "#a8c8ff",
-  brightMagenta: "#dfc0ff",
-  brightCyan: "#9de8e8",
-  brightWhite: "#f5f9f7",
-};
 
 const fontFamily =
   'ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "Terminal Symbols", monospace';
@@ -98,7 +73,6 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
       // The room kept for the scroll bar. Fingers do not use one, and on a phone it costs a column.
       overviewRuler: { width: matchMedia("(pointer: coarse)").matches ? 1 : 8 },
       scrollback: 5000,
-      theme,
       linkHandler: { activate: (_, uri) => openLink(uri) },
     });
     const fit = new FitAddon();
@@ -193,6 +167,11 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
     handle.current.terminal.options.fontSize = fontSize;
     handle.current.fit();
   }, [fontSize, machine, session, refused]);
+
+  const dark = useDark();
+  useEffect(() => {
+    if (handle.current) handle.current.terminal.options.theme = dark ? themes.dark : themes.light;
+  }, [dark, machine, session, refused]);
 
   // The graphics card draws without the seams between cells that HTML has on many phones. Browsers
   // allow only a few such canvases, so hidden terminals go without, as do browsers that refuse one.

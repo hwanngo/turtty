@@ -29,17 +29,17 @@ function Stage() {
   return (
     <div
       aria-hidden="true"
-      className="hidden flex-col overflow-hidden rounded-xl border border-line bg-stage font-mono text-[#dfe7e3] wide:flex"
+      className="hidden flex-col overflow-hidden rounded-xl border border-line bg-stage font-mono text-ink wide:flex"
     >
       <p className="flex flex-1 items-center p-10 text-3xl leading-snug lg:p-16 lg:text-5xl lg:leading-snug">
         <span>
           {t.tagline[0]}
           <br />
           {t.tagline[1]}
-          <span className="cursor ml-3 inline-block h-[1.05em] w-[0.6em] translate-y-[0.18em] bg-[#7fdca4]" />
+          <span className="cursor ml-3 inline-block h-[1.05em] w-[0.6em] translate-y-[0.18em] bg-accent" />
         </span>
       </p>
-      <p className="flex justify-between gap-4 bg-[#7fdca4] px-3 py-1 text-sm text-[#06251a]">
+      <p className="flex justify-between gap-4 bg-accent px-3 py-1 text-sm text-accent-ink">
         <span>[hub] 0:sign-in*</span>
         <span className="truncate">{location.hostname}</span>
       </p>

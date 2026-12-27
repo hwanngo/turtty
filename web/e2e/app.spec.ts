@@ -163,13 +163,20 @@ test("remembers the theme, text size and sidebar", async ({ owner }) => {
   await newSession(owner, "look");
   const cell = () => rows(owner).locator("> div").first().evaluate((row) => row.getBoundingClientRect().height);
   const before = await cell();
+  // An open terminal follows the device from light to dark.
+  const background = () =>
+    terminal(owner).locator(".xterm-scrollable-element").evaluate((element) => getComputedStyle(element).backgroundColor);
+  await expect.poll(background).toBe("rgb(239, 241, 245)");
+  await owner.emulateMedia({ colorScheme: "dark" });
+  await expect.poll(background).toBe("rgb(30, 30, 46)");
+  await owner.emulateMedia({ colorScheme: "light" });
   await owner.getByRole("button", { name: "Settings" }).click();
   await owner.getByRole("radio", { name: "Dark" }).check({ force: true });
   await owner.getByRole("radio", { name: "18" }).check({ force: true });
   await owner.getByRole("button", { name: "Hide the sidebar" }).click();
   await owner.reload();
   await expect(owner.getByRole("navigation")).toBeHidden();
-  expect(await owner.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe("rgb(12, 16, 15)");
+  expect(await owner.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe("rgb(17, 17, 27)");
   await owner.getByRole("link", { name: /^look/ }).click();
   await expect(terminal(owner)).toHaveAttribute("data-state", "live");
   expect(await cell()).toBeGreaterThan(before);

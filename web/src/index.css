@@ -26,23 +26,23 @@
   unicode-range: U+E0B0-E0D7;
 }
 
-/* Semantic colours; every text pair is at least 4.5:1 in both schemes. */
+/* Catppuccin Latte and Mocha, https://catppuccin.com/palette. Every text pair is at least 4.5:1 in
+   both; Latte's green, red and yellow are too light for text, so those are darker here. */
 :root {
   color-scheme: light dark;
-  --page: light-dark(#e9edeb, #0c100f);
-  --panel: light-dark(#fbfcfb, #141918);
-  --raised: light-dark(#ffffff, #1b2120);
-  --hover: light-dark(#dde4e0, #232b29);
-  --line: light-dark(#d0d9d4, #2a3331);
-  --field: light-dark(#7d8a84, #6c7a75);
-  --ink: light-dark(#13201b, #e8eeeb);
-  --soft: light-dark(#4f5e57, #9aa8a3);
-  --accent: light-dark(#0f6b45, #7fdca4);
-  --accent-ink: light-dark(#ffffff, #06251a);
-  --danger: light-dark(#ad1f1f, #ffa3a0);
-  --warn: light-dark(#7d4a00, #f2c36b);
-  /* The terminal is dark in both schemes, because many programs assume it. */
-  --stage: #0a0d0d;
+  --page: light-dark(#e6e9ef, #11111b);
+  --panel: light-dark(#eff1f5, #181825);
+  --raised: light-dark(#eff1f5, #1e1e2e);
+  --hover: light-dark(#dce0e8, #313244);
+  --line: light-dark(#ccd0da, #313244);
+  --field: light-dark(#7c7f93, #6c7086);
+  --ink: light-dark(#4c4f69, #cdd6f4);
+  --soft: light-dark(#5c5f77, #a6adc8);
+  --accent: light-dark(#2a6b1c, #a6e3a1);
+  --accent-ink: light-dark(#eff1f5, #11111b);
+  --danger: light-dark(#b00d30, #f38ba8);
+  --warn: light-dark(#7f4d00, #f9e2af);
+  --stage: light-dark(#eff1f5, #1e1e2e);
 }
 
 @theme inline {
@@ -101,7 +101,7 @@
     }
   }
   dialog::backdrop {
-    background: rgb(4 10 8 / 0.55);
+    background: rgb(17 17 27 / 0.55);
   }
   @media (width >= 60rem), ((width >= 48rem) and (height >= 27rem)) {
     dialog {
