@@ -4,7 +4,9 @@ set -eu
 binary=$1
 target=$2
 
-version=$("$binary" --version | cut -d ' ' -f 2)
+# Not in a pipe, which would hide that the program does not start.
+version=$("$binary" --version)
+version=${version#turtty }
 if [ "${GITHUB_REF_TYPE:-}" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
     echo "The tag is $GITHUB_REF_NAME, but the program says $version." >&2
     exit 1
