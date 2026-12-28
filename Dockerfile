@@ -1,15 +1,15 @@
 # syntax=docker/dockerfile:1
 # The direct hub, without the machine service: terminals live outside the container.
 
-FROM node:24-alpine AS web
+FROM node:26-alpine AS web
 WORKDIR /web
-RUN corepack enable
+RUN npm install --global corepack && corepack enable
 COPY web/package.json web/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm build
 
-FROM rust:1.95-alpine AS build
+FROM rust:1.100-alpine AS build
 RUN apk add --no-cache build-base cmake perl
 WORKDIR /src
 # Dependencies first, against empty crates, so that this layer survives source changes.

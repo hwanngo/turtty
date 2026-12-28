@@ -24,7 +24,7 @@ Both offer the same features and pass the same test suite.
 
 ## Start
 
-You need Rust, Node.js 24, pnpm, [just](https://just.systems) and tmux 3.2 or later.
+You need Rust, Node.js 24 or later, pnpm, [just](https://just.systems) and tmux 3.2 or later.
 
 To try it on one machine:
 

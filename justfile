@@ -36,6 +36,7 @@ build: setup web
 
 # Run the fast tests
 test:
+    mkdir -p web/dist && cp web/public/licenses.txt web/dist/
     cargo test --workspace --locked
     cd web && pnpm test
 

@@ -58,7 +58,7 @@ async fn first_owner(origin: &str, setup_code: &str) -> (Browser, Passkey) {
         assert_eq!(refused, Some(400), "{fault:?} at registration");
     }
     // People retype codes in lower case and with separators.
-    let typed = format!(" {}-{} ", &setup_code[..5].to_lowercase(), &setup_code[5..]);
+    let typed = format!(" {}-{} ", setup_code[..5].to_lowercase(), &setup_code[5..]);
     let passkey = browser.register(&typed, "Owner", Fault::None).await.expect("setup succeeds");
     let (_, state) = browser.get("state").await;
     assert_eq!((&state["setup_required"], &state["user"]["name"]), (&json!(false), &json!("Owner")));
