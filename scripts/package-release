@@ -1,0 +1,18 @@
+#!/bin/sh
+# Packs a built binary for a release: scripts/package-release <binary> <target>
+set -eu
+binary=$1
+target=$2
+
+version=$("$binary" --version | cut -d ' ' -f 2)
+if [ "${GITHUB_REF_TYPE:-}" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+    echo "The tag is $GITHUB_REF_NAME, but the program says $version." >&2
+    exit 1
+fi
+
+name="turtty-$target-v$version"
+mkdir "$name"
+install -m 755 "$binary" "$name/turtty"
+cp LICENSE README.md CHANGELOG.md web/public/licenses.txt "$name/"
+tar -czf "$name.tar.gz" "$name"
+echo "$name.tar.gz"

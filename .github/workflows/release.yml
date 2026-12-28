@@ -1,0 +1,142 @@
+name: Release
+# A tag builds everything and creates a draft release. Publishing that draft pushes the
+# container image, made from the same binaries. Started by hand, it builds and tests only.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    if: github.event_name != 'release'
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-26.04, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-26.04-arm, target: aarch64-unknown-linux-musl }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The image holds one static binary, so the archive is taken from it.
+      - run: |
+          docker build -t turtty .
+          docker create --name out turtty
+          docker cp out:/usr/local/bin/turtty turtty
+          scripts/package-release turtty "$TARGET"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: "*.tar.gz"
+          if-no-files-found: error
+
+  macos:
+    if: github.event_name != 'release'
+    strategy:
+      matrix:
+        include:
+          - { os: macos-26, target: aarch64-apple-darwin }
+          - { os: macos-26-intel, target: x86_64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      TARGET: ${{ matrix.target }}
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - working-directory: web
+        run: pnpm install --frozen-lockfile && pnpm build
+      - run: cargo build --release --locked -p turtty
+      - run: scripts/package-release target/release/turtty "$TARGET"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: "*.tar.gz"
+          if-no-files-found: error
+
+  # Checks that the image can be made from the archives, before anything is published.
+  image-test:
+    needs: linux
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "*-linux-musl"
+          merge-multiple: true
+      - run: |
+          scripts/release-image amd64 turtty-x86_64-unknown-linux-musl-*.tar.gz turtty:amd64
+          scripts/release-image arm64 turtty-aarch64-unknown-linux-musl-*.tar.gz turtty:arm64
+          docker run -d --name turtty -p 127.0.0.1:7681:7681 -e TURTTY_PUBLIC_URL=https://hub.example.com turtty:amd64
+          curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:7681/healthz
+          docker exec turtty turtty setup-code > /dev/null
+
+  draft:
+    if: github.ref_type == 'tag' && github.event_name == 'push'
+    needs: [linux, macos, image-test]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+      - run: sha256sum -- *.tar.gz > SHA256SUMS
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: "*.tar.gz"
+      - run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "$GITHUB_REF_NAME" \
+            --notes "See the [changelog](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md)." \
+            -- *.tar.gz SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  image:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          gh release download "$GITHUB_REF_NAME" --pattern "*-linux-musl-*.tar.gz" --pattern SHA256SUMS
+          sha256sum --check --ignore-missing SHA256SUMS
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          image="ghcr.io/$GITHUB_REPOSITORY"
+          version=${GITHUB_REF_NAME#v}
+          scripts/release-image amd64 turtty-x86_64-unknown-linux-musl-*.tar.gz "$image:$version-amd64"
+          scripts/release-image arm64 turtty-aarch64-unknown-linux-musl-*.tar.gz "$image:$version-arm64"
+          docker push "$image:$version-amd64"
+          docker push "$image:$version-arm64"
+          docker buildx imagetools create -t "$image:$version" -t "$image:latest" \
+            "$image:$version-amd64" "$image:$version-arm64"
+        env:
+          GH_TOKEN: ${{ github.token }}

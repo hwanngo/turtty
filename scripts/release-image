@@ -1,0 +1,18 @@
+#!/bin/sh
+# Makes the container image from a release archive instead of compiling again:
+# scripts/release-image <amd64|arm64> <archive> <tag>
+set -eu
+arch=$1
+archive=$2
+tag=$3
+
+# Takes the place of the Dockerfile's `build` stage.
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+mkdir -p "$stage/src/target/release" "$stage/data"
+tar -xzf "$archive" -C "$stage/src/target/release" --strip-components 1 --wildcards '*/turtty'
+
+docker buildx build --platform "linux/$arch" --build-context "build=$stage" --provenance=false --load \
+    --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY:-hwanngo/turtty}" \
+    --label "org.opencontainers.image.licenses=MIT" \
+    -t "$tag" .
