@@ -4,7 +4,7 @@ One hub serves many machines. Set up the hub first, create your account, then ad
 
 The hub machine and every machine you want to reach need the `turtty` program. The Cloudflare hub and the container do not. Choose one way:
 
-- **Homebrew**, on macOS or Linux: `brew install hwanngo/tap/turtty`
+- **Homebrew**, on macOS or Linux: `brew install hwanngo/tap/turtty`. On Intel Macs, Homebrew has no ready-made tmux and compiles it, which can take most of an hour. If you already have tmux, an archive is faster.
 - **An archive** from the [releases](https://github.com/hwanngo/turtty/releases): put `turtty` in a folder on your `PATH`, and install tmux 3.2 or later. On macOS, download it with `curl -LO`: files downloaded with a browser are blocked, because turtty is not signed by Apple. `gh attestation verify <archive> --repo hwanngo/turtty` proves that GitHub built it from this repository.
 - **The source:** `just install` puts it in `~/.local/bin`. The [README](../README.md#develop) lists what that needs.
 
