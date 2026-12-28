@@ -1,6 +1,12 @@
+<div align="center">
+
+<img src="web/public/icon.svg" width="112" height="112" alt="">
+
 # turtty
 
 Your tmux sessions, from any browser.
+
+</div>
 
 A small service on each Linux or macOS machine connects out to a hub you run yourself. Open the hub's web app on a laptop or a phone, sign in with a passkey, and carry on in the same sessions you left at your desk.
 
