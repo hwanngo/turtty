@@ -2,6 +2,14 @@
 # Runs the conformance suite against the Cloudflare hub in wrangler's local runtime.
 set -eu
 cd "$(dirname "$0")/.."
+# Linux takes megabytes for a reader on the same computer who never reads. The hub then has nothing
+# left to count, and the test for such readers fails. Real connections hold far less.
+buffers=/proc/sys/net/ipv4/tcp_wmem
+if [ -r "$buffers" ] && [ "$(awk '{ print $3 }' "$buffers")" -gt 65536 ]; then
+  echo "This test needs small network buffers. Until the next restart, set them with:"
+  echo '  sudo sysctl -w net.ipv4.tcp_wmem="4096 16384 65536" net.ipv4.tcp_rmem="4096 65536 65536"'
+  exit 1
+fi
 state=$(mktemp -d)
 port=${PORT:-8797}
 code=CONFORMANCECONFORMANCE23

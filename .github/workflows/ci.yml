@@ -78,6 +78,8 @@ jobs:
         working-directory: web
       - run: scripts/build-notices --check
       - run: cargo build --locked -p turtty
+      # See scripts/test-worker.
+      - run: sudo sysctl -w net.ipv4.tcp_wmem="4096 16384 65536" net.ipv4.tcp_rmem="4096 65536 65536"
       - run: scripts/test-worker
       - run: pnpm exec playwright test
         working-directory: web
