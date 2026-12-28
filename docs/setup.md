@@ -2,19 +2,19 @@
 
 One hub serves many machines. Set up the hub first, create your account, then add machines.
 
-The hub machine and every machine you want to reach need the `turtty` program. The Cloudflare hub and the container do not. From the source:
+The hub machine and every machine you want to reach need the `turtty` program. The Cloudflare hub and the container do not. Choose one way:
 
-```sh
-just install
-```
-
-This puts it in `~/.local/bin`. If your shell does not find it, add that folder to your `PATH`.
+- **Homebrew**, on macOS or Linux: `brew install hwanngo/tap/turtty`
+- **An archive** from the [releases](https://github.com/hwanngo/turtty/releases): put `turtty` in a folder on your `PATH`, and install tmux 3.2 or later. On macOS, download it with `curl -LO`: files downloaded with a browser are blocked, because turtty is not signed by Apple. `gh attestation verify <archive> --repo hwanngo/turtty` proves that GitHub built it from this repository.
+- **The source:** `just install` puts it in `~/.local/bin`. The [README](../README.md#develop) lists what that needs.
 
 ## 1. The hub
 
 Passkeys are bound to the hub's address. Pick a name you will keep: after a change, everyone has to register again.
 
 ### On Cloudflare
+
+This needs the source.
 
 ```sh
 just setup
@@ -59,13 +59,12 @@ A renewed certificate is picked up within a minute. Browsers offer passkeys only
 The image contains only the hub. Machines run the service themselves.
 
 ```sh
-just docker
 docker run -d --name turtty --restart unless-stopped -p 127.0.0.1:7681:7681 -v turtty:/data \
-    -e TURTTY_PUBLIC_URL=https://hub.example.com turtty
+    -e TURTTY_PUBLIC_URL=https://hub.example.com ghcr.io/hwanngo/turtty:latest
 docker exec turtty turtty setup-code
 ```
 
-It speaks plain HTTP and expects a proxy that provides HTTPS and passes WebSockets through. `GET /healthz` reports whether it is up.
+`just docker` builds the image from the source instead. It speaks plain HTTP and expects a proxy that provides HTTPS and passes WebSockets through. `GET /healthz` reports whether it is up.
 
 ## 2. Machines
 
@@ -96,8 +95,9 @@ Links work once. Device links last 10 minutes, invitations 3 days.
 
 ## Upgrade
 
-- **Direct hub or machine:** pull the new version, then `just install` and `turtty service restart`. Sessions keep running, and browsers reconnect by themselves. Before it changes the database format, the hub writes a copy next to `hub.sqlite`.
-- **Cloudflare:** `just deploy`.
+- **Direct hub or machine:** `brew upgrade turtty`, or replace the program with the new one, then `turtty service restart`. Sessions keep running, and browsers reconnect by themselves. Before it changes the database format, the hub writes a copy next to `hub.sqlite`.
+- **Container:** `docker pull ghcr.io/hwanngo/turtty:latest`, then `docker rm -f turtty` and the `docker run` command from above. The volume keeps the accounts.
+- **Cloudflare:** pull the new source, then `just deploy`.
 
 Upgrade the hub before the machines.
 
@@ -152,7 +152,7 @@ Both add a passkey to the owner's account and sign out all of the owner's browse
 
 | | Where |
 | --- | --- |
-| The program | `~/.local/bin/turtty` |
+| The program | `~/.local/bin/turtty`; with Homebrew, `brew uninstall turtty` |
 | Settings and machine keys | `~/.config/turtty` |
 | The direct hub's accounts and its backups | `~/.local/share/turtty` |
 | Log on macOS | `~/Library/Logs/turtty.log` |

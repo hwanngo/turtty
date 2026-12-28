@@ -30,13 +30,18 @@ Both offer the same features and pass the same test suite.
 
 ## Start
 
-You need Rust, Node.js 24 or later, pnpm, [just](https://just.systems) and tmux 3.2 or later.
+With [Homebrew](https://brew.sh), on macOS or Linux:
+
+```sh
+brew install hwanngo/tap/turtty
+```
+
+There are also [archives](https://github.com/hwanngo/turtty/releases) for both, and a [container image](docs/setup.md#direct-in-a-container) of the hub.
 
 To try it on one machine:
 
 ```sh
-just build
-target/release/turtty serve --public-url http://localhost:7681
+turtty serve --public-url http://localhost:7681
 ```
 
 Open the link it prints to create your account. For a real installation, follow the [setup guide](docs/setup.md).
@@ -51,7 +56,10 @@ Open the link it prints to create your account. For a real installation, follow 
 
 ## Develop
 
+You need Rust, Node.js 24 or later, pnpm, [just](https://just.systems) and tmux 3.2 or later.
+
 ```sh
+just build      # target/release/turtty
 just dev        # hub, service and web app with live reload
 just check      # everything a change has to pass
 ```
