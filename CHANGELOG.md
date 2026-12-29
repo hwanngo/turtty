@@ -5,7 +5,7 @@
 Security
 
 - Pasted text can no longer act as if it was typed: control characters are removed
-- Before a program's text is copied, or a link opened that hides its address, the page shows what it really is
+- Before a program's text is copied, or a link opened that hides its address, the page shows what it really is. Concealed text in a link counts as hidden
 - Confirming with a passkey never switches to another account
 - A direct hub disconnects whoever stops reading for 30 seconds, so strangers cannot fill its memory
 - Codes are stored only as hashes, also while a registration is in progress
@@ -31,12 +31,18 @@ Fixed
 - Ctrl on phones works with the arrows and is not lost when the terminal is touched
 - Settings no longer get lost with several tabs, and tabs of ended sessions keep their names
 - After a dialog or a question of the terminal, typing goes to the terminal again
-- A paste of more than 512 KiB is refused instead of arriving cut off
+- Flags and newer emoji no longer shift the rest of their line
+- Commands of presets arrive unchanged on Linux with systemd 258 or later, which replaced `${...}` in them
+- A closed terminal lets go of its tmux window at once instead of after two minutes
+- Typing on a dead connection is noticed within seconds instead of a minute
+- Ctrl+/ reaches the program
+- Without tmux, the message says so, and `turtty status` checks its version
+- A paste of more than 512 KiB within 10 seconds is refused instead of arriving cut off
 - An invitation can be tried again when the connection failed, instead of being called invalid
 - A refused removal of a passkey no longer voids invitations and codes
 - The limits on sign-ins and codes recover after the hub's clock was wrong
 - The log on macOS no longer grows without limit
-- `turtty service install` passes on `TMUX_TMPDIR`
+- `turtty service install` passes on `TMUX_TMPDIR` and `XDG_CONFIG_HOME`
 
 The setup guide now covers backups more precisely, and how to go back to an earlier version.
 

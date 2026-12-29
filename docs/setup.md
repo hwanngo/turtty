@@ -10,7 +10,7 @@ The hub machine and every machine you want to reach need the `turtty` program. T
 
 ## 1. The hub
 
-Passkeys are bound to the hub's address. Pick a name you will keep: after a change, everyone has to register again.
+Passkeys are bound to the hub's address. Pick a name you will keep: after a change, everyone has to register again, and every machine has to be paired again. On each, run `turtty unpair <old address>` first, then remove its old entry in the web app.
 
 ### On Cloudflare
 
@@ -95,9 +95,9 @@ A machine can be paired with several hubs. Each gets its own key in `~/.config/t
 
 On a machine that runs a hub, do not install `agent` as well: there is one service, and `serve` also connects to every other hub the machine is paired with, unless it was given `--hub-only`. `turtty service install agent` therefore refuses to replace a service that runs a hub, unless you add `--replace`.
 
-`turtty status` shows what is configured.
+`turtty status` shows what is configured, and whether tmux can be used.
 
-`turtty service install` uses launchd on macOS and systemd on Linux. It can be repeated to change the options, and takes `HOME`, `PATH`, `LANG`, `TURTTY_LOG` and `TMUX_TMPDIR` from the shell it runs in. Without either, start `turtty agent` or `turtty serve` in your own way.
+`turtty service install` uses launchd on macOS and systemd on Linux. It can be repeated to change the options, and takes `HOME`, `PATH`, `LANG`, `TURTTY_LOG`, `TMUX_TMPDIR` and `XDG_CONFIG_HOME` from the shell it runs in. Without either, start `turtty agent` or `turtty serve` in your own way.
 
 On Linux, user services stop when you log out unless you run `loginctl enable-linger` once.
 

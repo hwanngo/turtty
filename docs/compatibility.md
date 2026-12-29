@@ -38,6 +38,8 @@ Version 3.2 or later. Existing sessions appear in the web app, and new ones are 
 - **Mouse:** `set -g mouse on` lets you scroll and select panes. Hold Shift to select text in the browser instead, or Option on macOS.
 - **Session list:** shows the program in the front pane, the last output of the current window, and a dot when a window rang the bell. tmux clears the dot once somebody looks at that window. While a session is open anywhere, a bell in the window on screen leaves no dot, as it was seen; open tabs keep their own. The list refreshes every 10 seconds.
 - **Clipboard:** text copied inside tmux reaches the browser with `set -g set-clipboard on`. The page shows the text and asks before it touches your clipboard. Programs can never read it. Pasted text loses its control characters, except tabs and line ends, so that it cannot act as if you had typed it.
+- **Emoji and flags** take the room that current versions of tmux give them. Before tmux 3.6, text after some of them can be a column off.
+- **Alt on a Mac:** Option types characters such as `∫`, as in other apps. For a shortcut with Alt, press Esc first, then the key.
 - **Links:** a program can give a link a text that is not its address. The page then shows the address and asks before it opens it.
 - **Keyboard:** ⌘K on macOS, or Ctrl+Shift+K elsewhere, opens a search for sessions, machines and actions, also while you type in a terminal.
 - **Text size**, theme and language are in the settings and kept per browser. Everything, terminals included, uses the colours of [Catppuccin](https://catppuccin.com): Latte when light, Mocha when dark. Terminals follow the app unless they are given a theme of their own. Text that would be hard to read on its background is made lighter or darker.
@@ -50,7 +52,9 @@ Version 3.2 or later. Existing sessions appear in the web app, and new ones are 
 The service talks to one tmux server, by default the one that plain `tmux` uses. If your sessions are missing:
 
 - For a server started with `tmux -L work`, set `socket_name = "work"`.
-- If your shell sets `TMUX_TMPDIR`, the service needs the same value. `turtty service install` takes it from the shell it runs in, so repeat that command after a change.
+- If your shell sets `TMUX_TMPDIR`, or `XDG_CONFIG_HOME` where your `tmux.conf` is, the service needs the same value. `turtty service install` takes it from the shell it runs in, so repeat that command after a change.
+
+With `destroy-unattached on`, tmux ends a new session before the browser can open it. **New session** needs that option off.
 
 ### Outliving the service
 
@@ -60,7 +64,7 @@ systemd ends everything a service started when the service stops. So that sessio
 launcher = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--"]
 ```
 
-This is the default there; elsewhere, nothing is put before the command. Set `launcher` to a list of words to use something else, for example to add `--slice=work.slice`, or to `[]` to start sessions directly. It goes at the top of the file, before the first `[section]`, and applies to tmux and herdr.
+From systemd 254 it also adds `--expand-environment=no`, because newer versions would otherwise replace `${...}` in your commands. This is the default there; elsewhere, nothing is put before the command. Set `launcher` to a list of words to use something else, for example to add `--slice=work.slice`, or to `[]` to start sessions directly. It goes at the top of the file, before the first `[section]`, and applies to tmux and herdr.
 
 ## Notifications
 

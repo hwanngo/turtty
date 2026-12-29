@@ -15,6 +15,7 @@ To limit what a hub can ever do on a machine, set [`max_role = "viewer"`](compat
 
 - Sign-in is by passkey with user verification. There are no passwords to steal or phish.
 - Sessions end after 12 hours without use, and always after 7 days. An open terminal counts as use, even if nobody touches it: a tab left open stays signed in for up to 7 days. Cookies are `HttpOnly`, `Secure` and `SameSite=Strict`; the database stores only hashes.
+- On `http://localhost`, browsers send the sign-in cookie to every other server on that `localhost` too. Use it only to try turtty, and only on a computer whose users and programs you trust.
 - The passkey check for a sensitive change accepts only passkeys of the person who is signed in.
 - Inviting, adding devices, pairing, changing roles, and removing machines, passkeys or people require a passkey check from the last five minutes. Leaving a machine that was shared with you does not.
 - Codes are random, work once, expire, and are stored hashed. They travel in the part of a link that browsers do not send to servers. An invitation can be cancelled until somebody accepts it, on the machine's page or in Settings → People. Signing out everywhere or removing a passkey voids all your unused codes and invitations. Recovering the owner account also voids all other setup codes.
@@ -24,6 +25,7 @@ To limit what a hub can ever do on a machine, set [`max_role = "viewer"`](compat
 
 - Each machine has its own Ed25519 key per hub, created on the machine and never sent. The hub holds the public half.
 - To connect, a machine signs a fresh challenge that names the hub and the machine, so neither can be replayed elsewhere.
+- While `turtty pair` runs, other users of the same machine can see its code in the list of processes. It works once; if pairing refuses a fresh code, look in the web app for a machine you do not know.
 - Key files must be private to their owner, or the service refuses them.
 - Plain `http://` hubs are refused, except on the same machine.
 
@@ -41,6 +43,7 @@ They pass through the push service of the browser's maker: Apple, Google, Micros
 - The hub sends only to those four, whatever address a browser gives it.
 - Whether you may still see the machine is checked again for every notification.
 - A device keeps getting them after its sign-in has expired, since they are most useful then. Signing out, signing out everywhere, and removing the passkey it signed in with all end them.
+- A machine decides what its sessions are called, so it can put any text into a notification. The line below it is the name you gave the machine.
 - A lost phone can show names on its lock screen until you do one of these.
 
 ## Strangers
@@ -53,6 +56,10 @@ Anyone who can reach the hub can open connections to it, so the direct hub limit
 - Of the connections that claim to be a machine without having proved it, a hub keeps 100 per machine and 10 per address. The oldest makes room.
 
 On Cloudflare, the first three are up to its network.
+
+## Backups of the hub
+
+A copy of the database lets nobody sign in or reach a terminal: codes and sessions are stored as hashes, and passkeys and machine keys as their public halves. It does show names, machines and activity, and it holds the keys for notifications, so whoever has it can send notifications to your devices. Keep it private.
 
 ## The page
 
