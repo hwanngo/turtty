@@ -11,6 +11,8 @@ use std::{
 
 use thiserror::Error;
 
+/// The option of `turtty serve` that leaves out this machine's sessions.
+pub const HUB_ONLY: &str = "--hub-only";
 const LABEL: &str = "dev.turtty";
 const UNIT: &str = "turtty.service";
 
@@ -22,6 +24,10 @@ pub enum ServiceError {
     NoHome,
     #[error("the service is not installed; run `turtty service install`")]
     NotInstalled,
+    #[error(
+        "the installed service runs a hub, which would go offline. {0}. To replace it anyway, add --replace"
+    )]
+    RunsHub(&'static str),
     #[error("{0:?} cannot be part of a service, because it is not plain text")]
     Unprintable(OsString),
     #[error("{path}: {source}")]
@@ -91,6 +97,48 @@ impl Service {
         }
     }
 
+    pub fn is_installed(&self) -> bool {
+        self.file().exists()
+    }
+
+    /// Whether the installed service was given exactly this argument.
+    fn runs(&self, argument: &str) -> bool {
+        let written = match self.manager {
+            Manager::Launchd => format!("<string>{argument}</string>"),
+            Manager::Systemd => format!(" \"{argument}\""),
+        };
+        std::fs::read_to_string(self.file()).is_ok_and(|description| description.contains(&written))
+    }
+
+    /// There is one service, so installing `agent` would take a hub offline that it runs now.
+    pub fn require_no_hub(&self) -> Result<()> {
+        if self.runs(HUB_ONLY) {
+            return Err(ServiceError::RunsHub(
+                "To offer this machine's sessions as well, repeat `turtty service install serve ...` without \
+                 --hub-only",
+            ));
+        }
+        if self.runs("serve") {
+            return Err(ServiceError::RunsHub(
+                "It also serves this machine's sessions to every other hub it is paired with; after pairing, \
+                 run `turtty service restart`",
+            ));
+        }
+        Ok(())
+    }
+
+    /// What to do once this machine is paired with another hub.
+    pub fn after_pairing(&self) -> &'static str {
+        if self.runs(HUB_ONLY) {
+            "The installed service only runs a hub. To offer this machine's sessions, repeat \
+             `turtty service install serve ...` without --hub-only."
+        } else if self.is_installed() {
+            "Now run `turtty service restart`."
+        } else {
+            "Now run `turtty service install agent`."
+        }
+    }
+
     /// Starts `turtty` with `arguments` now and at every login, in place of an earlier
     /// installation. Returns the program it runs.
     pub fn install(&self, arguments: Vec<OsString>) -> Result<PathBuf> {
@@ -127,7 +175,7 @@ impl Service {
 
     /// Starts the installed service, or starts it again.
     pub fn restart(&self) -> Result<()> {
-        if !self.file().exists() {
+        if !self.is_installed() {
             return Err(ServiceError::NotInstalled);
         }
         self.start()
@@ -353,6 +401,32 @@ mod tests {
         let plist = launchd_plist(&job(), "/log");
         assert!(plist.contains(r#"<string>/k&lt;&amp;&gt;"$HOME\%h</string>"#), "{plist}");
         assert!(plist.contains("<key>PATH</key><string>/bin:/$x%y</string>"), "{plist}");
+    }
+
+    #[test]
+    fn a_hub_is_not_replaced_by_accident() {
+        let home = tempfile::tempdir().unwrap();
+        let service = Service { manager: Manager::Launchd, home: home.path().into() };
+        let describe = |arguments: &[&str]| {
+            let command = arguments.iter().map(ToString::to_string).collect();
+            let plist = launchd_plist(&Job { command, environment: Vec::new() }, "/log");
+            create_parent(&service.file()).unwrap();
+            std::fs::write(service.file(), plist).unwrap();
+        };
+        assert!(service.require_no_hub().is_ok());
+        assert!(service.after_pairing().contains("install agent"));
+
+        describe(&["/serve/turtty", "agent"]);
+        assert!(service.require_no_hub().is_ok());
+        assert!(service.after_pairing().contains("restart"));
+
+        describe(&["turtty", "serve", "--public-url", "https://a"]);
+        assert!(service.require_no_hub().unwrap_err().to_string().contains("restart"));
+        assert!(service.after_pairing().contains("restart"));
+
+        describe(&["turtty", "serve", "--public-url", "https://a", HUB_ONLY]);
+        assert!(service.require_no_hub().unwrap_err().to_string().contains("without --hub-only"));
+        assert!(service.after_pairing().contains("without --hub-only"));
     }
 
     #[test]

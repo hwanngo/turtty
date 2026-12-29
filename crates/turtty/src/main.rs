@@ -1,5 +1,6 @@
 use std::{
     ffi::OsString,
+    fs::File,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     path::{Path, PathBuf},
     process::ExitCode,
@@ -18,13 +19,14 @@ use tokio::{
 use turtty::{
     config::Config,
     engine::{Engine, Limits},
-    identity::{Identities, Identity, NewKey},
+    identity::{Identities, Identity, IdentityError, NewKey},
     service::Service,
     transport,
 };
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
+const START_YOURSELF: &str = "Now start `turtty agent`, or start it again if it is running.";
 const NOT_PAIRED: &str = "not paired with a hub yet; run `turtty pair <hub> <code>`";
 
 /// Your terminal sessions, from any browser.
@@ -70,6 +72,9 @@ enum Command {
 enum ServiceAction {
     /// Install and start the service, replacing an earlier one
     Install {
+        /// Install `agent` even in place of a service that runs a hub
+        #[arg(long, global = true)]
+        replace: bool,
         #[command(subcommand)]
         run: Background,
     },
@@ -161,12 +166,16 @@ async fn run(cli: Cli) -> Result<(), Error> {
                 return Err("install the service as the user whose sessions you want to reach".into());
             }
             match action {
-                ServiceAction::Install { run } => {
+                ServiceAction::Install { replace, run } => {
                     Config::load(&config_path)?;
                     if matches!(run, Background::Agent) && identities.all()?.is_empty() {
                         return Err(NOT_PAIRED.into());
                     }
-                    install(cli.config_dir, run)
+                    let service = Service::new()?;
+                    if matches!(run, Background::Agent) && !replace {
+                        service.require_no_hub()?;
+                    }
+                    install(&service, cli.config_dir, run)
                 }
                 ServiceAction::Restart => {
                     Service::new()?.restart()?;
@@ -183,8 +192,7 @@ async fn run(cli: Cli) -> Result<(), Error> {
     }
 }
 
-fn install(config_dir: Option<PathBuf>, run: Background) -> Result<(), Error> {
-    let service = Service::new()?;
+fn install(service: &Service, config_dir: Option<PathBuf>, run: Background) -> Result<(), Error> {
     let mut setup_link = None;
     let mut arguments = Vec::new();
     if let Some(dir) = config_dir {
@@ -257,16 +265,38 @@ async fn agent(identities: &Identities, config: Config) -> Result<(), Error> {
     if paired.is_empty() {
         return Err(NOT_PAIRED.into());
     }
+    allow_many_connections();
     let mut tasks = JoinSet::new();
-    let mut locks = Vec::new();
-    for identity in paired {
-        locks.push(identities.lock(&identity.hub)?);
-        let address = identity.hub.clone();
-        tasks.spawn(connect(identity, address, &config));
+    let locks = connect_all(identities, paired, &config, &mut tasks)?;
+    if locks.is_empty() {
+        return Err("another turtty process already serves every hub this machine is paired with".into());
     }
     shutdown().await;
     tracing::info!("stopping; terminal sessions keep running");
     Ok(())
+}
+
+/// Serves every hub that no other process serves yet, for as long as the returned locks are held.
+fn connect_all(
+    identities: &Identities,
+    paired: Vec<Identity>,
+    config: &Config,
+    tasks: &mut JoinSet<()>,
+) -> Result<Vec<File>, IdentityError> {
+    let mut locks = Vec::new();
+    for identity in paired {
+        match identities.lock(&identity.hub) {
+            Ok(lock) => locks.push(lock),
+            Err(error @ IdentityError::InUse(_)) => {
+                tracing::warn!("skipping a hub: {error}");
+                continue;
+            }
+            Err(error) => return Err(error),
+        }
+        let address = identity.hub.clone();
+        tasks.spawn(connect(identity, address, config));
+    }
+    Ok(locks)
 }
 
 /// Serves one hub with its own engine.
@@ -278,7 +308,8 @@ fn connect(identity: Identity, address: String, config: &Config) -> impl Future<
     }
 }
 
-/// Every connection needs a file descriptor, and launchd allows a service only 256.
+/// Every connection and every open terminal needs file descriptors, and launchd allows a service
+/// only 256.
 fn allow_many_connections() {
     use nix::sys::resource::{Resource, getrlimit, setrlimit};
     const WANTED: u64 = 8192;
@@ -311,9 +342,20 @@ async fn serve(options: Serve, identities: &Identities, config: Config) -> Resul
         announce_setup(&origin, &code, &setup_link);
     }
     let mut tasks = JoinSet::new();
+    let mut _locks = Vec::new();
     if !options.hub_only {
         // Certificates name the public host, so only plain HTTP can take the shortcut.
-        let address = if secure { origin.clone() } else { local_url(server.address()?) };
+        let listen = server.address()?;
+        let address = if secure { origin.clone() } else { local_url(listen) };
+        // A problem with other hubs must not take this one offline.
+        let others = identities.all().and_then(|paired| {
+            let others = paired.into_iter().filter(|other| is_other(&other.hub, &origin, listen.port()));
+            connect_all(identities, others.collect(), &config, &mut tasks)
+        });
+        match others {
+            Ok(locks) => _locks = locks,
+            Err(error) => tracing::error!(%error, "cannot serve the other hubs this machine is paired with"),
+        }
         let identities = identities.clone();
         tasks.spawn(async move {
             let identity = match local_identity(&hub, &identities).await {
@@ -328,6 +370,17 @@ async fn serve(options: Serve, identities: &Identities, config: Config) -> Resul
     }
     server.run(shutdown()).await?;
     Ok(())
+}
+
+/// Whether `hub` is not the one this process runs as `origin`. After a trial on localhost, the
+/// machine still has a key for the address it had then.
+fn is_other(hub: &str, origin: &str, port: u16) -> bool {
+    let former = [format!("http://localhost:{port}"), format!("http://127.0.0.1:{port}")];
+    if former.iter().any(|former| former == hub) && hub != origin {
+        tracing::warn!("{hub} is a former address of this hub; run `turtty unpair {hub}`");
+        return false;
+    }
+    hub != origin
 }
 
 /// Where this process reaches a server it has bound to `address`.
@@ -480,7 +533,7 @@ async fn pair(identities: &Identities, hub: &str, code: &str) -> Result<(), Erro
     }
     identities.add(&key.into_identity(paired.hub, paired.machine_id))?;
     println!("Paired with {hub}.");
-    println!("Now run `turtty service install agent`, or `turtty service restart` if it is installed.");
+    println!("{}", Service::new().map_or(START_YOURSELF, |service| service.after_pairing()));
     Ok(())
 }
 
@@ -544,6 +597,15 @@ mod tests {
         ] {
             assert_eq!(local_url(listen.parse().unwrap()), url);
         }
+    }
+
+    #[test]
+    fn a_hub_does_not_dial_itself_under_a_former_address() {
+        let origin = "https://studio.example";
+        assert!(is_other("https://hub.example", origin, 7681));
+        assert!(is_other("http://localhost:7682", origin, 7681));
+        assert!(!is_other("http://localhost:7681", origin, 7681));
+        assert!(!is_other(origin, origin, 7681));
     }
 
     #[test]
