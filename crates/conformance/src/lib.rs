@@ -116,8 +116,13 @@ async fn pairing(origin: &str, owner: &Browser) -> Machine {
     let code = owner.code(json!({ "kind": "pair" })).await;
     let refused = Browser::new(origin).register(&code, "Thief", Fault::None).await.err();
     assert_eq!(refused, Some(400), "a pairing code does not sign anyone in");
-    let machine = Machine::pair(origin, &code).await.expect("pairing succeeds");
-    assert!(Machine::pair(origin, &code).await.is_err(), "a pairing code works once");
+    let elsewhere = Machine::pair(origin, &code, Some("https://other-hub.example")).await;
+    assert_eq!(elsewhere.err(), Some(400), "a wrong address does not use up the code");
+    let machine = Machine::pair(origin, &code, Some(origin)).await.expect("pairing succeeds");
+    assert!(Machine::pair(origin, &code, None).await.is_err(), "a pairing code works once");
+    let code = owner.code(json!({ "kind": "pair" })).await;
+    let older = Machine::pair(origin, &code, None).await.expect("older machines give no address");
+    assert_eq!(owner.delete(&format!("machines/{}", older.id)).await.0, 200);
 
     let (_, list) = owner.get("machines").await;
     assert_eq!((&list[0]["online"], &list[0]["role"]), (&json!(false), &json!("owner")));

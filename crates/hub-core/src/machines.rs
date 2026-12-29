@@ -43,8 +43,17 @@ impl<D: Db, L: Live> Hub<D, L> {
             public_key: String,
             hostname: String,
             os_user: String,
+            /// The address the person gave. Older machines compare it only after pairing.
+            hub: Option<String>,
         }
         let body: Body = req.json()?;
+        // Before the code is used up: the machine will sign for this address and no other.
+        if body.hub.is_some_and(|hub| hub != self.origin()) {
+            return Err(ApiError::Invalid(format!(
+                "this hub's address is {0}; run `turtty pair {0} <code>` with the same code",
+                self.origin()
+            )));
+        }
         let invalid = |what: &str| ApiError::Invalid(format!("invalid {what}"));
         verifying_key(&body.public_key).ok_or_else(|| invalid("public key"))?;
         let hostname = display_name(&body.hostname).ok_or_else(|| invalid("host name"))?;

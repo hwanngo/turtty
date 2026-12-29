@@ -278,13 +278,14 @@ impl Machine {
         Self { id: "unknown".into(), signs_for: base.into(), base: base.into(), key }
     }
 
-    pub async fn pair(base: &str, code: &str) -> Result<Self, u16> {
+    /// `address` is what the person typed. Machines that do not say so have to be served as well.
+    pub async fn pair(base: &str, code: &str, address: Option<&str>) -> Result<Self, u16> {
         let machine = Self::unpaired(base);
         // The service is not a browser and sends no Origin.
         let caller = Browser { origin: None, ..Browser::new(base) };
         let body = json!({
             "code": code, "public_key": B64.encode(machine.key.verifying_key().as_bytes()),
-            "hostname": "studio.local", "os_user": "me",
+            "hostname": "studio.local", "os_user": "me", "hub": address,
         });
         let (status, body, _) = caller.call(Method::POST, "pair", Some(body)).await;
         if status != 200 {

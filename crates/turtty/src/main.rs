@@ -361,7 +361,7 @@ async fn local_identity(
             path: "/api/pair".into(),
             origin: None,
             cookie: None,
-            body: serde_json::to_vec(&pair_request(&key, &code))?,
+            body: serde_json::to_vec(&pair_request(&key, &code, hub.origin()))?,
             client: "local".into(),
             now: now(),
         })
@@ -423,7 +423,7 @@ fn parse_paired(body: &str) -> Result<Paired, Error> {
     })
 }
 
-fn pair_request(key: &NewKey, code: &str) -> serde_json::Value {
+fn pair_request(key: &NewKey, code: &str, hub: &str) -> serde_json::Value {
     let hostname = nix::unistd::gethostname().ok().and_then(|name| name.into_string().ok());
     let user = nix::unistd::User::from_uid(nix::unistd::geteuid()).ok().flatten().map(|user| user.name);
     serde_json::json!({
@@ -431,6 +431,7 @@ fn pair_request(key: &NewKey, code: &str) -> serde_json::Value {
         "public_key": key.public_key(),
         "hostname": hostname.unwrap_or_else(|| "machine".into()),
         "os_user": user.unwrap_or_else(|| "unknown".into()),
+        "hub": hub,
     })
 }
 
@@ -448,7 +449,9 @@ fn normalize_hub(hub: &str) -> Result<String, Error> {
     if !secure && name != "localhost" && name != "127.0.0.1" {
         return Err("the hub must use https://".into());
     }
-    Ok(hub.to_ascii_lowercase())
+    let host = host.strip_suffix(if secure { ":443" } else { ":80" }).unwrap_or(host);
+    let scheme = if secure { "https" } else { "http" };
+    Ok(format!("{scheme}://{}", host.to_ascii_lowercase()))
 }
 
 async fn pair(identities: &Identities, hub: &str, code: &str) -> Result<(), Error> {
@@ -457,7 +460,7 @@ async fn pair(identities: &Identities, hub: &str, code: &str) -> Result<(), Erro
         return Err(format!("already paired with {hub}; run `turtty unpair {hub}` first").into());
     }
     let key = NewKey::generate();
-    let (url, request) = (format!("{hub}/api/pair"), pair_request(&key, code));
+    let (url, request) = (format!("{hub}/api/pair"), pair_request(&key, code, &hub));
     let body = tokio::task::spawn_blocking(move || {
         let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
         let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -471,6 +474,7 @@ async fn pair(identities: &Identities, hub: &str, code: &str) -> Result<(), Erro
     })
     .await??;
     let paired = parse_paired(&body)?;
+    // Older hubs do not check the address before they use up the code.
     if paired.hub != hub {
         return Err(format!("that hub calls itself {}; pair using that address", paired.hub).into());
     }
@@ -519,6 +523,9 @@ mod tests {
     fn hub_addresses_must_be_secure_origins() {
         assert_eq!(normalize_hub("https://Hub.example/").unwrap(), "https://hub.example");
         assert_eq!(normalize_hub("http://localhost:7681").unwrap(), "http://localhost:7681");
+        assert_eq!(normalize_hub("https://hub.example:443").unwrap(), "https://hub.example");
+        assert_eq!(normalize_hub("https://hub.example:80").unwrap(), "https://hub.example:80");
+        assert_eq!(normalize_hub("http://localhost:80/").unwrap(), "http://localhost");
         for bad in
             ["hub.example", "http://hub.example", "https://a/b", "https://a@b", "http://localhost.evil"]
         {
