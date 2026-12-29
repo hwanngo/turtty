@@ -32,7 +32,7 @@ pub async fn run(origin: &str, setup_code: &str, unread: Unread) {
     request_forgery(origin, &owner).await;
     let machine = pairing(origin, &owner).await;
     relaying(&owner, &machine).await;
-    sharing(origin, &owner, &machine).await;
+    sharing(origin, &owner, &passkey, &machine).await;
     notifications(&owner, &machine).await;
     let owner = additional_passkeys(origin, owner).await;
     replacement(&owner, &machine).await;
@@ -203,7 +203,7 @@ async fn relaying(owner: &Browser, machine: &Machine) {
     );
 }
 
-async fn sharing(origin: &str, owner: &Browser, machine: &Machine) {
+async fn sharing(origin: &str, owner: &Browser, owner_passkey: &Passkey, machine: &Machine) {
     let path = format!("/ws/machines/{}", machine.id);
     let members = format!("machines/{}/members", machine.id);
     let invite = json!({ "kind": "invite", "machine_id": machine.id, "role": "viewer" });
@@ -218,7 +218,9 @@ async fn sharing(origin: &str, owner: &Browser, machine: &Machine) {
     let (_, details) = guest.post("invites/inspect", json!({ "code": code })).await;
     assert_eq!((&details["inviter"], &details["role"]), (&json!("Owner"), &json!("viewer")));
     assert_eq!(guest.register(&code, "owner", Fault::None).await.err(), Some(409), "names are unique");
-    guest.register(&code, "Guest", Fault::None).await.expect("the invitation creates an account");
+    let guest_passkey =
+        guest.register(&code, "Guest", Fault::None).await.expect("the invitation creates an account");
+    confirming(owner, owner_passkey, &mut guest, &guest_passkey).await;
 
     let mut service = machine.connect().await.unwrap();
     let (_, list) = guest.get("machines").await;
@@ -293,6 +295,25 @@ async fn sharing(origin: &str, owner: &Browser, machine: &Machine) {
     assert_eq!(owner.delete(&id("Owner")).await.0, 409);
     assert_eq!(owner.delete(&id("Guest")).await.0, 200);
     assert_eq!(owner.get(&members).await.1, json!([]));
+}
+
+/// Confirming who is signed in must never change who that is.
+async fn confirming(owner: &Browser, owner_passkey: &Passkey, guest: &mut Browser, guest_passkey: &Passkey) {
+    let verify = json!({ "verify": true });
+    assert_eq!(Browser::new(&owner.base).submit("login/start", verify.clone()).await.0, 401);
+
+    let (_, options) = guest.submit("login/start", verify.clone()).await;
+    let allowed = options["publicKey"]["allowCredentials"].as_array().unwrap();
+    assert_eq!(allowed.len(), 1, "only the guest's own passkey is offered");
+    let own = guest_passkey.get(&options, &guest.base, Fault::None);
+    assert_eq!(allowed[0]["id"], own["id"]);
+    assert_eq!(guest.submit("login/finish", own).await.0, 200);
+
+    let (_, options) = guest.submit("login/start", verify.clone()).await;
+    let foreign = owner_passkey.get(&options, &guest.base, Fault::None);
+    let (status, body) = guest.submit("login/finish", foreign).await;
+    assert_eq!((status, &body["error"]), (403, &json!("wrong_account")));
+    assert_eq!(guest.get("state").await.1["user"]["name"], json!("Guest"));
 }
 
 /// Nothing is sent, because only the real push services are allowed.

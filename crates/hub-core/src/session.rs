@@ -116,6 +116,13 @@ impl<D: Db, L: Live> Hub<D, L> {
         .await
     }
 
+    /// Marks a session freshly verified. Returns whether it still exists.
+    pub(crate) async fn verified(&self, session_id: &str, now: i64) -> Result<bool, DbError> {
+        let update =
+            sql!("UPDATE sessions SET verified_at = ?1, last_seen_at = ?1 WHERE id = ?2", now, session_id);
+        Ok(self.db.execute(vec![update]).await? == [true])
+    }
+
     /// Signs a browser in, returning the cookie to set. Signing in again as the same user keeps
     /// the session (and its open terminals) and marks it freshly verified.
     pub(crate) async fn sign_in(
@@ -126,13 +133,7 @@ impl<D: Db, L: Live> Hub<D, L> {
     ) -> Result<Option<String>, ApiError> {
         if let Ok(current) = self.session(req).await {
             if current.user_id == user_id {
-                self.db
-                    .execute(vec![sql!(
-                        "UPDATE sessions SET verified_at = ?1, last_seen_at = ?1 WHERE id = ?2",
-                        req.now,
-                        &current.id
-                    )])
-                    .await?;
+                self.verified(&current.id, req.now).await?;
                 return Ok(None);
             }
             self.end_sessions(&current.user_id, Some(&current.id), req.now).await?;

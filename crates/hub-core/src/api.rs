@@ -81,6 +81,8 @@ pub enum ApiError {
     Unauthenticated,
     #[error("confirm with your passkey first")]
     VerificationRequired,
+    #[error("that passkey belongs to another account")]
+    WrongAccount,
     #[error("you do not have access to that")]
     Forbidden,
     #[error("not found")]
@@ -101,7 +103,7 @@ impl ApiError {
     pub fn status(&self) -> u16 {
         match self {
             Self::Unauthenticated => 401,
-            Self::VerificationRequired | Self::Forbidden => 403,
+            Self::VerificationRequired | Self::WrongAccount | Self::Forbidden => 403,
             Self::NotFound => 404,
             Self::Invalid(_) | Self::Passkey(_) => 400,
             Self::Conflict(_) => 409,
@@ -114,6 +116,7 @@ impl ApiError {
         match self {
             Self::Unauthenticated => "unauthenticated",
             Self::VerificationRequired => "verification_required",
+            Self::WrongAccount => "wrong_account",
             Self::Forbidden => "forbidden",
             Self::NotFound => "not_found",
             Self::Invalid(_) => "invalid",

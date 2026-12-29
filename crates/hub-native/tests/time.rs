@@ -313,6 +313,36 @@ async fn cookies_have_the_strictest_name_the_address_allows() {
 }
 
 #[tokio::test]
+async fn a_confirmation_counts_only_for_the_session_that_asked() {
+    let (mut client, passkey) = Client::owner().await;
+    let verify = json!({ "verify": true });
+    let refused = (403, json!("wrong_account"));
+
+    // Meanwhile the browser signed in again.
+    let (_, options) = client.call(Method::Post, "login/start", verify.clone()).await;
+    let asked = client.cookies.clone();
+    client.cookies.clear();
+    assert_eq!(client.login_after(&passkey, 1).await, 200);
+    let session = client.cookies.iter().find(|(name, _)| name == "turtty-session").unwrap().clone();
+    let ceremony = asked.iter().find(|(name, _)| name == "turtty-ceremony").unwrap().clone();
+    client.cookies = vec![session.clone(), ceremony];
+    let answer = passkey.get(&options, ORIGIN, Fault::None);
+    let (status, body) = client.call(Method::Post, "login/finish", answer).await;
+    assert_eq!((status, body["error"].clone()), refused);
+    assert!(client.cookies.contains(&session), "the session stays");
+    assert_eq!(client.status().await, 200);
+
+    // Meanwhile it was signed out, for example from another device.
+    let (_, options) = client.call(Method::Post, "login/start", verify.clone()).await;
+    client.hub.db.execute(vec![sql!("DELETE FROM sessions")]).await.unwrap();
+    let answer = passkey.get(&options, ORIGIN, Fault::None);
+    let (status, body) = client.call(Method::Post, "login/finish", answer).await;
+    assert_eq!((status, body["error"].clone()), refused);
+    assert_eq!(client.status().await, 401, "confirming signs nobody in");
+    assert_eq!(client.call(Method::Post, "login/start", verify).await.0, 401);
+}
+
+#[tokio::test]
 async fn a_started_registration_does_not_reveal_its_code() {
     let mut client = Client::new();
     let code = client.setup_code().await;

@@ -4,7 +4,7 @@ use webauthn_rs::prelude::{
     DiscoverableAuthentication, Passkey, PasskeyRegistration, PublicKeyCredential,
     RegisterPublicKeyCredential, Uuid,
 };
-use webauthn_rs_proto::ResidentKeyRequirement;
+use webauthn_rs_proto::{AllowCredentials, ResidentKeyRequirement};
 
 use crate::{
     ApiError, CodeKind, Db, Hub, Live, Request, Response,
@@ -14,7 +14,7 @@ use crate::{
     role_name,
     session::{Cookie, Session},
     sql,
-    util::{display_name, encode, hash, token},
+    util::{decode, display_name, encode, hash, token},
 };
 
 const LIFETIME: i64 = 5 * 60;
@@ -28,6 +28,13 @@ struct Registration {
     user_id: Uuid,
     /// Set when the account does not exist yet.
     new_user: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Login {
+    state: DiscoverableAuthentication,
+    /// The session to confirm, instead of signing in.
+    verify: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -195,19 +202,57 @@ impl<D: Db, L: Live> Hub<D, L> {
     }
 
     pub(crate) async fn login_start(&self, req: &Request) -> ApiResult {
+        #[derive(Default, Deserialize)]
+        struct Body {
+            /// Confirms who is signed in, instead of signing anyone in.
+            #[serde(default)]
+            verify: bool,
+        }
+        #[derive(Deserialize)]
+        struct Id {
+            id: String,
+        }
+        let body: Body = if req.body.is_empty() { Body::default() } else { req.json()? };
         self.limit_sign_ins(req).await?;
         let (mut options, state) = self.webauthn.start_discoverable_authentication()?;
         // The library assumes autofill; ours is an ordinary button.
         options.mediation = None;
-        let cookie = self.start_ceremony(req, "login", &state).await?;
+        let mut verify = None;
+        if body.verify {
+            let session = self.session(req).await?;
+            let own: Vec<Id> =
+                all(&self.db, sql!("SELECT id FROM passkeys WHERE user_id = ?1", &session.user_id)).await?;
+            // Only a help for the browser's dialog; `login_finish` decides.
+            options.public_key.allow_credentials = own
+                .iter()
+                .filter_map(|passkey| decode(&passkey.id))
+                .map(|id| AllowCredentials { type_: "public-key".into(), id, transports: None })
+                .collect();
+            verify = Some(session.id);
+        }
+        let cookie = self.start_ceremony(req, "login", &Login { state, verify }).await?;
         Ok(Response::json(&options).with_cookie(cookie))
     }
 
     pub(crate) async fn login_finish(&self, req: &Request) -> ApiResult {
         let credential: PublicKeyCredential = req.json()?;
-        let state: DiscoverableAuthentication = self.finish_ceremony(req, "login").await?;
-        let (user_id, credential_id) = self.webauthn.identify_discoverable_authentication(&credential)?;
-        let (user_id, id) = (user_id.to_string(), encode(credential_id));
+        let Login { state, verify } = self.finish_ceremony(req, "login").await?;
+        let verified = match verify {
+            Some(id) => match self.session(req).await {
+                Ok(session) if session.id == id => Some(session),
+                Ok(_) | Err(ApiError::Unauthenticated) => return Err(ApiError::WrongAccount),
+                Err(error) => return Err(error),
+            },
+            None => None,
+        };
+        let (user_id, id) = match &verified {
+            // An authenticator that was told which passkeys to use may leave out the user.
+            Some(session) => (session.user_id.clone(), encode(credential.get_credential_id())),
+            None => {
+                let (user, id) = self.webauthn.identify_discoverable_authentication(&credential)?;
+                (user.to_string(), encode(id))
+            }
+        };
         let row: Option<CredentialRow> = one(
             &self.db,
             sql!("SELECT credential FROM passkeys WHERE id = ?1 AND user_id = ?2", &id, &user_id),
@@ -215,6 +260,7 @@ impl<D: Db, L: Live> Hub<D, L> {
         .await?;
         let mut passkey = match row {
             Some(row) => parse_passkey(&row)?,
+            None if verified.is_some() => return Err(ApiError::WrongAccount),
             None => return Err(ApiError::Invalid("this hub does not know that passkey".into())),
         };
         let result = self.webauthn.finish_discoverable_authentication_v2(&credential, state, &passkey)?;
@@ -227,7 +273,15 @@ impl<D: Db, L: Live> Hub<D, L> {
                 &id
             )])
             .await?;
+        if let Some(session) = &verified
+            && !self.verified(&session.id, req.now).await?
+        {
+            return Err(ApiError::WrongAccount);
+        }
         self.record(req.now, Some(&user_id), None, "sign_in", "").await;
+        if verified.is_some() {
+            return Ok(Response::ok().with_cookie(self.set_cookie(Cookie::Ceremony, "", 0)));
+        }
         self.signed_in(req, &user_id, &id).await
     }
 
