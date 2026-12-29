@@ -37,7 +37,28 @@ export const usePrefs = create<Prefs>()(
   persist(() => standard, { name: "prefs", version: 1, merge: (stored) => validPrefs(stored) }),
 );
 
-export const setPrefs = (change: Partial<Prefs>) => usePrefs.setState(change);
+export function setPrefs(change: Partial<Prefs>) {
+  // Another tab may have changed something else, and all of them are stored as one.
+  void usePrefs.persist.rehydrate();
+  usePrefs.setState(change);
+}
+
+/** Takes over what another tab has changed. `prepare` runs before the new choices are shown. */
+export function followPrefs(prepare: (next: Prefs) => Promise<unknown>) {
+  addEventListener("storage", ({ key, newValue }) => {
+    // Without a key, everything was deleted.
+    if (key !== "prefs" && key !== null) return;
+    let stored: unknown;
+    try {
+      stored = (JSON.parse(newValue ?? "null") as { state?: unknown } | null)?.state;
+    } catch {
+      return;
+    }
+    void prepare(validPrefs(stored))
+      .catch(() => undefined)
+      .then(() => usePrefs.persist.rehydrate());
+  });
+}
 
 /** Whether terminals are dark now: by choice, or because the app or the device is. */
 export function useDarkTerminal(): boolean {

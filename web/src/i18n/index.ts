@@ -48,7 +48,7 @@ export function matchLocale(wanted: readonly string[]): Locale {
   return "en-US";
 }
 
-export const wantedLocale = (): Locale => usePrefs.getState().locale ?? matchLocale(navigator.languages);
+export const wantedLocale = ({ locale } = usePrefs.getState()): Locale => locale ?? matchLocale(navigator.languages);
 
 const shown = (locale: Locale): Locale => (loaded[locale] ? locale : "en-US");
 

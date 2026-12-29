@@ -555,6 +555,19 @@ test("says when too many terminals are open", async ({ owner, hub }) => {
   await expect(terminal(owner)).toHaveAttribute("data-state", "live");
 });
 
+test("several tabs keep each other's settings", async ({ owner, hub }) => {
+  const other = await owner.context().newPage();
+  await other.goto(`${hub.origin}/#/settings`);
+  await other.getByRole("group", { name: "Theme", exact: true }).getByRole("radio", { name: "Dark" }).check({ force: true });
+  await expect.poll(() => owner.evaluate(() => document.documentElement.style.colorScheme)).toBe("dark");
+  await owner.getByRole("button", { name: "Hide the sidebar" }).click();
+  await expect(other.getByRole("button", { name: "Show the sidebar" })).toBeVisible();
+  await expect(other.getByRole("group", { name: "Theme", exact: true }).getByRole("radio", { name: "Dark" })).toBeChecked();
+  await other.getByLabel("Language").selectOption("日本語");
+  await expect(owner.getByRole("button", { name: "サイドバーを表示" })).toBeVisible();
+  expect(await owner.evaluate(() => document.documentElement.lang)).toBe("ja-JP");
+});
+
 /** Leaves the browser signed in as a guest, with the owner's passkey still on the device. */
 async function becomeGuest(page: Page) {
   await page.getByRole("navigation").getByRole("link", { name: /^Online/ }).click();

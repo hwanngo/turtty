@@ -5,7 +5,7 @@ import "@xterm/xterm/css/xterm.css";
 import "./index.css";
 import { App } from "./App";
 import { currentLocale, loadLocale, wantedLocale } from "./i18n";
-import { usePrefs } from "./prefs";
+import { followPrefs, usePrefs } from "./prefs";
 import { followNotifications } from "./push";
 
 const applyPrefs = () => {
@@ -22,6 +22,7 @@ const applyPrefs = () => {
   }
 };
 usePrefs.subscribe(applyPrefs);
+followPrefs((next) => loadLocale(wantedLocale(next)));
 followNotifications();
 
 const root = document.getElementById("root");
