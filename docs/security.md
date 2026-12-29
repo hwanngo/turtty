@@ -15,9 +15,10 @@ To limit what a hub can ever do on a machine, set [`max_role = "viewer"`](compat
 
 - Sign-in is by passkey with user verification. There are no passwords to steal or phish.
 - Sessions end after 12 hours without use, and always after 7 days. An open terminal counts as use, even if nobody touches it: a tab left open stays signed in for up to 7 days. Cookies are `HttpOnly`, `Secure` and `SameSite=Strict`; the database stores only hashes.
+- The passkey check for a sensitive change accepts only passkeys of the person who is signed in.
 - Inviting, adding devices, pairing, changing roles, and removing machines, passkeys or people require a passkey check from the last five minutes. Leaving a machine that was shared with you does not.
 - Codes are random, work once, expire, and are stored hashed. They travel in the part of a link that browsers do not send to servers. An invitation can be cancelled until somebody accepts it, on the machine's page or in Settings → People. Signing out everywhere or removing a passkey voids all your unused codes and invitations. Recovering the owner account also voids all other setup codes.
-- After 10 wrong codes or 60 sign-ins within a minute, an address has to wait. Behind a proxy, the direct hub sees one address and everyone shares the allowance.
+- After 10 wrong codes or 60 sign-ins within a minute, an address has to wait. Behind a proxy, the direct hub sees one address and everyone shares the allowance, unless you [tell it where the proxy writes the client's address](setup.md#behind-a-proxy).
 
 ## Machines
 
@@ -47,10 +48,11 @@ They pass through the push service of the browser's maker: Apple, Google, Micros
 Anyone who can reach the hub can open connections to it, so the direct hub limits what they cost:
 
 - A connection that asks for nothing is closed after 10 seconds, or 30 seconds after its last request. A request has 30 seconds to arrive.
+- Whoever takes nothing of an answer or of terminal output for 30 seconds is disconnected.
 - One address can have 256 connections. This limit does not apply behind a proxy, where everyone shares an address: set one there if the hub is public.
 - Of the connections that claim to be a machine without having proved it, a hub keeps 100 per machine and 10 per address. The oldest makes room.
 
-On Cloudflare, the first two are up to its network.
+On Cloudflare, the first three are up to its network.
 
 ## The page
 
@@ -58,7 +60,7 @@ Any script on the page could type into a shell. The content security policy ther
 
 ## Records
 
-Settings → Activity lists sign-ins, invitations, access and removals for 90 days. It never contains terminal contents. Repeated connections by the same person to the same machine are recorded once an hour.
+Settings → Activity lists the latest 200 entries, for up to 90 days: sign-ins, invitations, access and removals. When somebody's role on a machine is changed or removed, the entry names them and whoever did it. It never contains terminal contents. Repeated connections by the same person to the same machine are recorded once an hour.
 
 ## Report a problem
 

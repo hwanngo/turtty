@@ -3,6 +3,9 @@
 The service reads `~/.config/turtty/config.toml`. Without that file it uses your normal tmux server and offers one preset, **Shell**. Unknown settings are errors, so that a typo cannot leave a machine more open than you intended. Restart the service after a change; `turtty status` checks the file.
 
 ```toml
+# Put before the commands that start sessions; see "Outliving the service" below.
+# launcher = []
+
 # The most any browser may do on this machine, whatever the hub says: "viewer" or "operator".
 max_role = "operator"
 
@@ -39,6 +42,23 @@ Version 3.2 or later. Existing sessions appear in the web app, and new ones are 
 - **Text size**, theme and language are in the settings and kept per browser. Everything, terminals included, uses the colours of [Catppuccin](https://catppuccin.com): Latte when light, Mocha when dark. Terminals follow the app unless they are given a theme of their own. Text that would be hard to read on its background is made lighter or darker.
 - **Icons** from Nerd Fonts are included, so nothing has to be installed on the device you browse from.
 - **Scrollback** belongs to tmux. The browser keeps only what it received since the terminal was opened.
+
+### Other tmux servers
+
+The service talks to one tmux server, by default the one that plain `tmux` uses. If your sessions are missing:
+
+- For a server started with `tmux -L work`, set `socket_name = "work"`.
+- If your shell sets `TMUX_TMPDIR`, the service needs the same value. `turtty service install` takes it from the shell it runs in, so repeat that command after a change.
+
+### Outliving the service
+
+systemd ends everything a service started when the service stops. So that sessions created in the browser survive a restart of turtty, it starts them in a scope of their own when it runs under systemd:
+
+```toml
+launcher = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--"]
+```
+
+This is the default there; elsewhere, nothing is put before the command. Set `launcher` to a list of words to use something else, for example to add `--slice=work.slice`, or to `[]` to start sessions directly. It goes at the top of the file, before the first `[section]`, and applies to tmux and herdr.
 
 ## Notifications
 

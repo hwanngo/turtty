@@ -38,7 +38,7 @@ The service looks for bells: every 5 seconds it asks tmux which windows have run
 
 ## Reconnecting
 
-Both sides ping every 25 seconds and reconnect with random, growing delays up to 30 seconds. A browser retries at once when it comes back online or to the foreground. The hub holds no terminal state, so restarting it loses nothing.
+Both sides ping every 25 seconds and reconnect with random, growing delays up to 30 seconds. The hub ends connections that have been silent for 70 seconds. A browser retries at once when it comes back online or to the foreground. The hub holds no terminal state, so restarting it loses nothing.
 
 ## The Durable Object
 

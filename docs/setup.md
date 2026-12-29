@@ -40,8 +40,10 @@ tailscale serve --bg 7681
 The hub listens on `127.0.0.1:7681` and also offers this machine's own sessions. Since nobody is watching a service start, it saves the link for creating the owner account in a private file:
 
 ```sh
-cat ~/.local/share/turtty/setup-link
+cat ~/.local/share/turtty/setup-link    # works once, for an hour
 ```
+
+After that hour, `turtty setup-code` prints a new code. The file is deleted once the account exists.
 
 ### Direct, with your own certificate
 
@@ -66,6 +68,18 @@ docker exec turtty turtty setup-code
 
 `just docker` builds the image from the source instead. It speaks plain HTTP and expects a proxy that provides HTTPS and passes WebSockets through. `GET /healthz` reports whether it is up.
 
+### Behind a proxy
+
+A hub that listens beyond `127.0.0.1` without a certificate needs `--behind-proxy`, which the image sets. It then sees one address for everyone, so all share [the limits against guessing](security.md#accounts). To give everyone limits of their own, name the header in which the proxy passes on the client's address:
+
+```sh
+turtty serve --public-url https://hub.example.com --behind-proxy --client-address-header X-Forwarded-For
+```
+
+In a container, set `TURTTY_CLIENT_ADDRESS_HEADER=X-Forwarded-For`. The hub takes the last address in the header, which is the one the nearest proxy added. If there is none, everyone shares the limits again.
+
+**Only set this if the proxy writes the header on every request, and nobody can reach the hub without the proxy.** Otherwise anyone can claim a new address for each guess.
+
 ## 2. Machines
 
 In the web app choose **Add a machine**. On the machine, run the command it shows, then start the service:
@@ -77,9 +91,13 @@ turtty service install agent
 
 Run the service as the user whose sessions you want to reach. It refuses to run as root, because every operator would then be root.
 
-A machine can be paired with several hubs. Each gets its own key in `~/.config/turtty/hubs/`. Run `turtty service restart` after pairing or unpairing. `turtty status` shows what is configured.
+A machine can be paired with several hubs. Each gets its own key in `~/.config/turtty/hubs/`. Run `turtty service restart` after pairing or unpairing.
 
-`turtty service install` uses launchd on macOS and systemd on Linux. It can be repeated to change the options, and takes `HOME`, `PATH`, `LANG` and `TURTTY_LOG` from the shell it runs in. Without either, start `turtty agent` or `turtty serve` in your own way.
+On a machine that runs a hub, do not install `agent` as well: there is one service, and `serve` also connects to every other hub the machine is paired with, unless it was given `--hub-only`. `turtty service install agent` therefore refuses to replace a service that runs a hub, unless you add `--replace`.
+
+`turtty status` shows what is configured.
+
+`turtty service install` uses launchd on macOS and systemd on Linux. It can be repeated to change the options, and takes `HOME`, `PATH`, `LANG`, `TURTTY_LOG` and `TMUX_TMPDIR` from the shell it runs in. Without either, start `turtty agent` or `turtty serve` in your own way.
 
 On Linux, user services stop when you log out unless you run `loginctl enable-linger` once.
 
@@ -162,7 +180,7 @@ Both add a passkey to the owner's account and sign out all of the owner's browse
 | The program | `~/.local/bin/turtty`; with Homebrew, `brew uninstall turtty` |
 | Settings and machine keys | `~/.config/turtty` |
 | The direct hub's accounts and its backups | `~/.local/share/turtty` |
-| Log on macOS | `~/Library/Logs/turtty.log` |
+| Logs on macOS, at most about 10 MB each | `~/Library/Logs/turtty.log` and `turtty.old.log` |
 
 When you remove a machine, remove it in the web app too: the machine's page → Remove machine.
 
@@ -178,7 +196,7 @@ People's passkeys stay in their password managers, where they can delete them.
 | --- | --- |
 | "Passkey" button fails at once | The page is not at the exact address given as `--public-url` or `PUBLIC_URL` |
 | Machine stays offline | Look at the service's log. `the hub does not know it` means it was removed there: `turtty unpair <hub>`, then pair again |
-| `another turtty process is already serving` | The service is already running |
-| Session list is empty | The service runs as another user, or your tmux uses a custom socket: see [`socket_name`](compatibility.md#tmux) |
+| `another turtty process is already serving` | The service is already running. `turtty agent` skips such a hub and serves the others |
+| Session list is empty | The service runs as another user, or your tmux uses a custom socket: see [other tmux servers](compatibility.md#other-tmux-servers) |
 
 Set `TURTTY_LOG=debug` for more detail; for the service, repeat `turtty service install ...` with it set.
