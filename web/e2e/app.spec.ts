@@ -140,11 +140,14 @@ test("terminals use the included font, and fill their room with it", async ({ ow
         .map((font) => `${font.weight} ${font.style}`),
     );
   await expect.poll(styles).toEqual(["400 normal", "700 normal", "400 italic"]);
-  // A character is 1200/2048 em wide in this font. The text is 14 pixels high.
-  const screen = await owner.locator(".xterm-screen").boundingBox();
-  const columns = (screen?.width ?? 0) / ((14 * 1200) / 2048);
+  // A character is 1200/2048 em wide in this font. The text is 14 pixels high, and Linux rounds the
+  // width to whole pixels.
   await type(owner, "clear; tput cols");
-  await expect.poll(async () => Math.abs(Number.parseInt((await rows(owner).innerText()).trim(), 10) - columns)).toBeLessThan(3);
+  const cell = async () => {
+    const screen = await owner.locator(".xterm-screen").boundingBox();
+    return (screen?.width ?? 0) / Number.parseInt((await rows(owner).innerText()).trim(), 10);
+  };
+  await expect.poll(async () => Math.abs((await cell()) - (14 * 1200) / 2048)).toBeLessThan(0.21);
 });
 
 test("draws prompt icons without an installed font, and loads them only when needed", async ({ owner }) => {
