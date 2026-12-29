@@ -33,7 +33,9 @@ self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const link = event.notification.data?.link ?? "#/";
   const open = async () => {
-    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    // The list of licenses is a window of ours too.
+    const windows = all.filter((client) => new URL(client.url).pathname === "/");
     const app = windows.find((client) => client.focused) ?? windows[0];
     if (!app) return self.clients.openWindow(`/${link}`);
     // Loading the page again would drop its terminals.

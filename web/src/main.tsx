@@ -6,6 +6,7 @@ import "./index.css";
 import { App } from "./App";
 import { currentLocale, loadLocale, wantedLocale } from "./i18n";
 import { usePrefs } from "./prefs";
+import { followNotifications } from "./push";
 
 const applyPrefs = () => {
   const { theme } = usePrefs.getState();
@@ -21,6 +22,7 @@ const applyPrefs = () => {
   }
 };
 usePrefs.subscribe(applyPrefs);
+followNotifications();
 
 const root = document.getElementById("root");
 if (root) {

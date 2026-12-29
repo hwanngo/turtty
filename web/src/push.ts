@@ -80,13 +80,11 @@ export async function renewPush() {
   if ((await pushState()) === "on") await subscribe();
 }
 
-/** Opens what a clicked notification is about. */
-export function followNotifications(): () => void {
-  if (!("serviceWorker" in navigator)) return () => undefined;
-  const follow = (event: MessageEvent<{ open?: unknown } | null>) => {
+/** Opens what a clicked notification is about, after signing in if necessary. */
+export function followNotifications() {
+  if (!("serviceWorker" in navigator)) return;
+  navigator.serviceWorker.addEventListener("message", (event: MessageEvent<{ open?: unknown } | null>) => {
     const link = event.data?.open;
     if (typeof link === "string" && link.startsWith("#/")) go(link);
-  };
-  navigator.serviceWorker.addEventListener("message", follow);
-  return () => navigator.serviceWorker.removeEventListener("message", follow);
+  });
 }

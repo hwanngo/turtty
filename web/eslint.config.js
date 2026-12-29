@@ -7,5 +7,5 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.strict,
   hooks.configs.flat["recommended-latest"],
-  { files: ["public/sw.js"], languageOptions: { globals: { self: "readonly" } } },
+  { files: ["public/sw.js"], languageOptions: { globals: { self: "readonly", URL: "readonly" } } },
 );

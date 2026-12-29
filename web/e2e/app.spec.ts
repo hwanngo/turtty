@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
-import { type Page, chromium, devices } from "@playwright/test";
+import { type BrowserContext, type Page, chromium, devices } from "@playwright/test";
 import { becomeOwner, expect, newSession, rows, terminal, test, type, withPasskeys } from "./hub";
 
 test("signs out and back in with a passkey", async ({ owner }) => {
@@ -349,6 +349,45 @@ test("draws on the graphics card, and as text when that fails", async ({ hub }) 
   );
   await expect(rows(page)).toContainText("drawn", { timeout: 10_000 });
   await browser.close();
+});
+
+/** Pretends to be the push service's click: `link` is what the notification is about. */
+async function clickNotification(context: BrowserContext, link: string) {
+  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
+  // As text, because the types of service workers clash with those of pages.
+  return worker.evaluate(`(async () => {
+    const done = [];
+    const opened = [];
+    self.clients.openWindow = async (url) => void opened.push(url);
+    const notification = { data: { link: ${JSON.stringify(link)} }, close: () => undefined };
+    const event = Object.assign(new Event("notificationclick"), { notification, waitUntil: (work) => done.push(work) });
+    self.dispatchEvent(event);
+    await Promise.allSettled(done);
+    return opened;
+  })()`);
+}
+
+test("a notification opens its session after signing in, and never the list of licenses", async ({ owner, hub }) => {
+  await newSession(owner, "alarm");
+  const link = await owner.evaluate(() => location.hash);
+  await owner.evaluate(async () => {
+    await navigator.serviceWorker.register("/sw.js");
+    await navigator.serviceWorker.ready;
+  });
+  await owner.context().clearCookies();
+  await owner.goto(`${hub.origin}/#/settings`);
+  await owner.reload();
+  await expect(owner.getByRole("button", { name: "Sign in with a passkey" })).toBeVisible();
+  const licenses = await owner.context().newPage();
+  await licenses.goto(`${hub.origin}/licenses.txt`);
+  await licenses.bringToFront();
+  expect(await clickNotification(owner.context(), link)).toEqual([]);
+  await owner.getByRole("button", { name: "Sign in with a passkey" }).click();
+  await expect(terminal(owner)).toHaveAttribute("data-state", "live");
+  expect(await owner.evaluate(() => location.hash)).toBe(link);
+
+  await owner.goto("about:blank");
+  expect(await clickNotification(owner.context(), link)).toEqual([`/${link}`]);
 });
 
 /** A program that asks for bracketed paste and shows every byte it gets. */
