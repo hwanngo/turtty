@@ -263,6 +263,8 @@ export const ja: Dictionary = {
       "マシンをペアリングするコードです。`turtty pair` で使ってください。",
     "Only part of your input arrived: the program is not reading.":
       "入力の一部しか届きませんでした。プログラムが読み取っていません。",
+    "Too many terminals are open. Close some, also on your other devices.":
+      "開いているターミナルが多すぎます。ほかの端末のものも含めて、いくつか閉じてください。",
     "Too many terminals are open on this machine.": "このマシンで開いているターミナルが多すぎます。",
     "Too many requests at once; try again in a moment.": "同時リクエストが多すぎます。少し待ってからやり直してください。",
     "One session provider is unavailable.": "セッションの提供元の 1 つが利用できません。",

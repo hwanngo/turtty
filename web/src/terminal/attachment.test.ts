@@ -8,6 +8,7 @@ let typed: string[];
 let screen: string;
 let draws: (() => void)[];
 let restarts: number;
+let connected = true;
 let slowReset = false;
 let shown = size;
 let attachment: Attachment;
@@ -44,6 +45,7 @@ const type = (text: string) => attachment.input(new TextEncoder().encode(text));
 beforeEach(() => {
   vi.useFakeTimers();
   slowReset = false;
+  connected = true;
   shown = size;
   [sent, typed, screen, draws, restarts] = [[], [], "", [], 0];
   attachment = new Attachment(
@@ -62,7 +64,7 @@ beforeEach(() => {
       resize: () => undefined,
     },
     () => ({
-      send: (m) => sent.push(m) > 0,
+      send: (m) => connected && sent.push(m) > 0,
       sendBinary: (f) => typed.push(new TextDecoder().decode(f.subarray(14))) > 0,
       restart: () => (restarts += 1),
     }),
@@ -190,4 +192,48 @@ test("says when nobody can see it, also after reconnecting", () => {
   expect(visibility()).toEqual([false, false]);
   attachment.show(true);
   expect(visibility()).toEqual([false, false, true]);
+});
+
+test("a detached terminal waits for a click, whatever happens to the connection", () => {
+  attachment.message(online());
+  attachment.message(attached());
+  attachment.message({ type: "detached" });
+  const before = sent.length;
+  attachment.lost();
+  attachment.message({ type: "machine_status", online: false, role: "operator" });
+  attachment.message(online());
+  expect([attachment.state.kind, sent.length]).toEqual(["detached", before]);
+  attachment.reattach();
+  expect([attachment.state.kind, lastAttach().resume]).toEqual(["connecting", null]);
+  attachment.message(attached());
+  expect(attachment.state.kind).toBe("live");
+});
+
+test("a failed terminal is tried again with the next connection", () => {
+  attachment.message(online());
+  const { request_id } = lastAttach();
+  attachment.message({ type: "error", request_id, code: "backend", message: "no" });
+  expect(attachment.state.kind).toBe("failed");
+  attachment.lost();
+  attachment.message(online());
+  attachment.message(attached());
+  expect(attachment.state.kind).toBe("live");
+});
+
+test("says that the hub has no room, and connects anew on request", () => {
+  attachment.full();
+  expect(attachment.state).toMatchObject({ kind: "failed", message: expect.stringContaining("Too many") });
+  connected = false;
+  attachment.reattach();
+  expect([attachment.state.kind, restarts]).toEqual(["connecting", 1]);
+});
+
+test("says that the machine is offline when asked to reconnect", () => {
+  attachment.message(online());
+  attachment.message(attached());
+  attachment.message({ type: "detached" });
+  attachment.reattach();
+  const { request_id } = lastAttach();
+  attachment.message({ type: "error", request_id, code: "machine_offline", message: "the machine is offline" });
+  expect(attachment.state.kind).toBe("offline");
 });

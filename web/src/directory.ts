@@ -127,6 +127,10 @@ export class Directory {
         this.update(id, { connected: false });
       },
       refused: () => this.refused(id),
+      full: () =>
+        this.update(id, {
+          problem: messageOf(new Error("Too many terminals are open. Close some, also on your other devices.")),
+        }),
     });
     this.entries.set(id, { socket, pending });
     this.update(id, {});

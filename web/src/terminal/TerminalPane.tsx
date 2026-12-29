@@ -140,6 +140,7 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
       data: (buffer) => attachment.data(buffer),
       lost: () => attachment.lost(),
       refused: () => refused(machine),
+      full: () => attachment.full(),
     });
 
     terminal.onData((data) => {

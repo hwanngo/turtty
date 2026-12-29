@@ -26,13 +26,14 @@ class FakeSocket {
 
 let page: EventTarget;
 let lost: number;
+let full: number;
 let socket: MachineSocket;
 const latest = () => FakeSocket.all.at(-1) as FakeSocket;
 
 beforeEach(() => {
   vi.useFakeTimers();
   FakeSocket.all = [];
-  lost = 0;
+  lost = full = 0;
   page = Object.assign(new EventTarget(), { visibilityState: "visible" });
   vi.stubGlobal("document", page);
   vi.stubGlobal("location", { origin: "https://hub.example" });
@@ -44,6 +45,7 @@ beforeEach(() => {
     data: () => undefined,
     lost: () => (lost += 1),
     refused: () => Promise.resolve(true),
+    full: () => (full += 1),
   });
 });
 afterEach(() => {
@@ -79,4 +81,16 @@ test("gives up on an attempt that hangs, and at once when the network returns", 
 test("does not restart an attempt just because the page was shown", () => {
   page.dispatchEvent(new Event("visibilitychange"));
   expect(FakeSocket.all).toHaveLength(1);
+});
+
+test("tells a hub without room from one that found this browser too slow", () => {
+  latest().open();
+  latest().onclose?.({ code: 4008 });
+  expect([full, lost]).toEqual([1, 1]);
+  vi.advanceTimersByTime(500);
+  expect(FakeSocket.all).toHaveLength(2);
+  latest().open();
+  latest().onmessage?.({ data: '{"type":"machine_status","online":true,"role":"operator"}' });
+  latest().onclose?.({ code: 4008 });
+  expect([full, lost]).toEqual([1, 2]);
 });

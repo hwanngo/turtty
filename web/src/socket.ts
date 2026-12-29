@@ -14,6 +14,8 @@ export interface SocketEvents {
   lost(): void;
   /** Access was withdrawn or the hub refused the connection. Return true to try again. */
   refused(): Promise<boolean>;
+  /** The hub has no room for another connection. It will be retried. */
+  full(): void;
 }
 
 /** One WebSocket to a machine that reconnects by itself until closed. */
@@ -99,6 +101,7 @@ export class MachineSocket {
     this.unanswered = 0;
     const started = Date.now();
     let opened = false;
+    let greeted = false;
     this.deadline = setTimeout(() => {
       this.drop();
       this.retry();
@@ -118,6 +121,7 @@ export class MachineSocket {
     };
     socket.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) => {
       this.unanswered = 0;
+      greeted = true;
       clearTimeout(this.deadline);
       if (typeof data !== "string") this.events.data(data);
       else if (data !== "pong") this.events.message(JSON.parse(data) as ServiceMessage);
@@ -133,6 +137,8 @@ export class MachineSocket {
         });
       } else {
         this.retry();
+        // Later, the same code means that this browser did not keep up.
+        if (code === CloseCode.tooSlow && !greeted) this.events.full();
       }
     };
   }

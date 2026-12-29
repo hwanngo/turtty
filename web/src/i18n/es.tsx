@@ -283,6 +283,8 @@ export const es: Dictionary = {
       "Ese código vincula una máquina; úsalo con `turtty pair`.",
     "Only part of your input arrived: the program is not reading.":
       "Solo llegó una parte de lo que escribiste: el programa no está leyendo.",
+    "Too many terminals are open. Close some, also on your other devices.":
+      "Hay demasiados terminales abiertos. Cierra algunos, también en tus otros dispositivos.",
     "Too many terminals are open on this machine.": "Hay demasiados terminales abiertos en esta máquina.",
     "Too many requests at once; try again in a moment.":
       "Demasiadas solicitudes a la vez; inténtalo de nuevo en un momento.",

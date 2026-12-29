@@ -71,7 +71,9 @@ export class Attachment {
       case "machine_status":
         this.viewer = message.role === "viewer";
         this.attached = false;
-        if (message.online) this.attach();
+        // Somebody detached this terminal on purpose, or it is over. Only a click brings it back.
+        if (this.state.kind === "detached" || this.state.kind === "ended") this.set(this.state);
+        else if (message.online) this.attach();
         else this.set({ kind: "offline" });
         break;
       case "attached":
@@ -106,7 +108,8 @@ export class Attachment {
         if (message.request_id === null) this.notify(message.message);
         else if (message.request_id !== this.request) return;
         else if (message.code === "not_found") this.end({ kind: "ended" });
-        else if (message.code !== "machine_offline") this.end({ kind: "failed", message: message.message });
+        else if (message.code === "machine_offline") this.set({ kind: "offline" });
+        else this.end({ kind: "failed", message: message.message });
         break;
     }
   }
@@ -154,21 +157,28 @@ export class Attachment {
     if (this.state.kind === "live" || this.state.kind === "offline") this.set({ kind: "connecting" });
   }
 
+  /** The hub has no room for this connection, which is tried again. */
+  full() {
+    if (this.state.kind === "connecting") {
+      this.set({ kind: "failed", message: "Too many terminals are open. Close some, also on your other devices." });
+    }
+  }
+
   /** Starts over after the client was detached or failed. */
   reattach() {
     this.epoch = null;
-    this.attach();
+    if (!this.attach()) this.link().restart();
   }
 
   dispose() {
     clearTimeout(this.ackTimer);
   }
 
-  private attach() {
-    if (this.state.kind === "ended") return;
+  /** Returns false without a connection. The next one attaches by itself. */
+  private attach(): boolean {
     this.request += 1;
     this.set({ kind: "connecting" });
-    this.link().send({
+    return this.link().send({
       type: "attach",
       request_id: this.request,
       session: this.session,

@@ -284,6 +284,8 @@ export const pt: Dictionary = {
       "Esse código pareia uma máquina; use-o com `turtty pair`.",
     "Only part of your input arrived: the program is not reading.":
       "Só parte do que você digitou chegou: o programa não está lendo.",
+    "Too many terminals are open. Close some, also on your other devices.":
+      "Há terminais demais abertos. Feche alguns, também nos seus outros dispositivos.",
     "Too many terminals are open on this machine.": "Há terminais demais abertos nesta máquina.",
     "Too many requests at once; try again in a moment.":
       "Solicitações demais ao mesmo tempo; tente de novo em instantes.",

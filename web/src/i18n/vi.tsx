@@ -274,6 +274,8 @@ export const vi: Dictionary = {
     "That code pairs a machine; use it with `turtty pair`.": "Mã này để ghép nối máy, hãy dùng với lệnh `turtty pair`.",
     "Only part of your input arrived: the program is not reading.":
       "Chỉ một phần nội dung bạn gửi tới nơi vì chương trình không đọc kịp.",
+    "Too many terminals are open. Close some, also on your other devices.":
+      "Đang mở quá nhiều terminal. Hãy đóng bớt, kể cả trên các thiết bị khác của bạn.",
     "Too many terminals are open on this machine.": "Máy này đang mở quá nhiều terminal.",
     "Too many requests at once; try again in a moment.": "Quá nhiều yêu cầu cùng lúc, hãy thử lại sau giây lát.",
     "One session provider is unavailable.": "Một nguồn phiên đang không khả dụng.",

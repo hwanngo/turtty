@@ -252,6 +252,8 @@ export const zh: Dictionary = {
     "That code is wrong, used or expired.": "该代码有误、已被使用或已过期。",
     "That code pairs a machine; use it with `turtty pair`.": "该代码用于配对机器，请配合 `turtty pair` 使用。",
     "Only part of your input arrived: the program is not reading.": "只有部分输入已送达：程序没有在读取。",
+    "Too many terminals are open. Close some, also on your other devices.":
+      "打开的终端过多。请关闭一些，包括你其他设备上的终端。",
     "Too many terminals are open on this machine.": "这台机器上打开的终端过多。",
     "Too many requests at once; try again in a moment.": "同时请求过多，请稍后重试。",
     "One session provider is unavailable.": "有一个会话来源不可用。",

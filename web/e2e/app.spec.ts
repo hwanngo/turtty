@@ -475,3 +475,41 @@ test("shows what a program wants to copy, and copies nothing else", async ({ own
   await expect(offers).toContainText("2,500 characters");
   await expect(offers).toContainText("and 1,500 more characters");
 });
+
+test("a detached terminal stays detached until it is reconnected", async ({ owner, hub }) => {
+  await newSession(owner, "away");
+  hub.tmux("detach-client", "-s", "away");
+  await expect(terminal(owner)).toHaveAttribute("data-state", "detached");
+  await hub.stop("SIGKILL");
+  await hub.start();
+  // The list of sessions is back, so the terminal's connection had its chance too.
+  await expect(owner.getByRole("navigation").getByRole("img", { name: "Online" })).toHaveCount(1, { timeout: 20_000 });
+  await owner.waitForTimeout(3_000);
+  await expect(terminal(owner)).toHaveAttribute("data-state", "detached");
+  expect(hub.tmux("list-clients")).toBe("");
+  await terminal(owner).getByRole("button", { name: "Reconnect" }).click();
+  await expect(terminal(owner)).toHaveAttribute("data-state", "live", { timeout: 15_000 });
+});
+
+test("says when too many terminals are open", async ({ owner, hub }) => {
+  await newSession(owner, "one");
+  hub.tmux("new-session", "-d", "-s", "extra", "sh");
+  const extra = owner.getByRole("navigation").getByRole("link", { name: "extra" });
+  await expect(extra).toBeVisible({ timeout: 12_000 });
+  // With the list of sessions and the first terminal, these take all 32 places.
+  await owner.evaluate(async () => {
+    const address = `${location.origin.replace("http", "ws")}/ws/machines/${location.hash.split("/")[2]}`;
+    const sockets: WebSocket[] = [];
+    Object.assign(window, { sockets });
+    for (let i = 0; i < 30; i += 1) {
+      const socket = new WebSocket(address);
+      sockets.push(socket);
+      await new Promise((done) => (socket.onmessage = done));
+    }
+  });
+  await extra.click();
+  await expect(terminal(owner).getByText("Too many terminals are open.")).toBeVisible();
+  await owner.evaluate(() => (window as unknown as { sockets: WebSocket[] }).sockets.forEach((socket) => socket.close()));
+  await terminal(owner).getByRole("button", { name: "Reconnect" }).click();
+  await expect(terminal(owner)).toHaveAttribute("data-state", "live");
+});
