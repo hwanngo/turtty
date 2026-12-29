@@ -126,13 +126,17 @@ impl<D: Db, L: Live> Hub<D, L> {
 
     /// Finds an unused, unexpired code, counting failures against the client.
     pub(crate) async fn find_code(&self, req: &Request, code: &str) -> Result<Code, ApiError> {
+        self.find_code_by_id(req, &hash(&normalize(code))).await
+    }
+
+    pub(crate) async fn find_code_by_id(&self, req: &Request, id: &str) -> Result<Code, ApiError> {
         self.check_attempts(req).await?;
         let found: Option<Code> = one(
             &self.db,
             sql!(
                 "SELECT id, kind, user_id, machine_id, role FROM codes
                  WHERE id = ?1 AND consumed_at IS NULL AND expires_at > ?2",
-                hash(&normalize(code)),
+                id,
                 req.now
             ),
         )

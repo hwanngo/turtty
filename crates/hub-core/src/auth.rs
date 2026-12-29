@@ -23,7 +23,8 @@ const LIFETIME: i64 = 5 * 60;
 #[derive(Serialize, Deserialize)]
 struct Registration {
     state: PasskeyRegistration,
-    code: String,
+    /// Not the code itself, which would still work for whoever reads the database.
+    code_id: String,
     user_id: Uuid,
     /// Set when the account does not exist yet.
     new_user: Option<String>,
@@ -101,7 +102,7 @@ impl<D: Db, L: Live> Hub<D, L> {
             selection.resident_key = Some(ResidentKeyRequirement::Required);
             selection.require_resident_key = true;
         }
-        let registration = Registration { state, code: body.code, user_id, new_user };
+        let registration = Registration { state, code_id: code.id, user_id, new_user };
         let cookie = self.start_ceremony(req, "register", &registration).await?;
         Ok(Response::json(&options).with_cookie(cookie))
     }
@@ -115,7 +116,7 @@ impl<D: Db, L: Live> Hub<D, L> {
         let body: Body = req.json()?;
         let registration: Registration = self.finish_ceremony(req, "register").await?;
         let passkey = self.webauthn.finish_passkey_registration(&body.credential, &registration.state)?;
-        let code = self.find_code(req, &registration.code).await?;
+        let code = self.find_code_by_id(req, &registration.code_id).await?;
         let user_id = registration.user_id.to_string();
         let id = passkey_id(&passkey);
         let name = body.passkey_name.as_deref().and_then(display_name).unwrap_or_else(|| "Passkey".into());
@@ -290,8 +291,8 @@ impl<D: Db, L: Live> Hub<D, L> {
             ),
         )
         .await?;
-        serde_json::from_str(&row.ok_or_else(expired)?.state)
-            .map_err(|e| crate::DbError(e.to_string()).into())
+        // One started before an upgrade may look different.
+        serde_json::from_str(&row.ok_or_else(expired)?.state).map_err(|_| expired())
     }
 
     pub(crate) async fn account(&self, session: &Session) -> ApiResult {

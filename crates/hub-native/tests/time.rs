@@ -98,6 +98,11 @@ impl Client {
         self.call(Method::Post, "login/finish", passkey.get(&options, self.origin, Fault::None)).await.0
     }
 
+    async fn ceremonies(&self) -> String {
+        let rows = self.hub.db.query(sql!("SELECT state FROM ceremonies")).await.unwrap();
+        json!(rows).to_string()
+    }
+
     fn cookie_names(&self) -> Vec<&str> {
         self.cookies.iter().map(|(name, _)| name.as_str()).collect()
     }
@@ -305,4 +310,21 @@ async fn cookies_have_the_strictest_name_the_address_allows() {
         assert_eq!(client.cookie_names(), names);
         assert_eq!(client.status().await, 200);
     }
+}
+
+#[tokio::test]
+async fn a_started_registration_does_not_reveal_its_code() {
+    let mut client = Client::new();
+    let code = client.setup_code().await;
+    let start = json!({ "code": code, "name": "A" });
+    let (_, options) = client.call(Method::Post, "register/start", start.clone()).await;
+    assert!(!client.ceremonies().await.contains(&code));
+
+    // One started before an upgrade is refused like one that took too long, and the code stays good.
+    let older = sql!("UPDATE ceremonies SET state = '{}'");
+    client.hub.db.execute(vec![older]).await.unwrap();
+    let (_, credential) = Passkey::create(&options, ORIGIN, Fault::None);
+    let finish = json!({ "credential": credential });
+    assert_eq!(client.call(Method::Post, "register/finish", finish).await.0, 400);
+    client.register(&code).await.unwrap();
 }
