@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { messageOf } from "./api";
-import type { BrowserMessage, PresetInfo, Role, ServiceMessage, SessionInfo } from "./protocol";
+import type {
+  BrowserMessage,
+  Features,
+  PresetInfo,
+  Role,
+  ServiceMessage,
+  SessionInfo,
+  WindowInfo,
+} from "./protocol";
 import { MachineSocket } from "./socket";
+import { Upload } from "./upload";
 
 const REFRESH_EVERY = 10_000;
 const REPLY_WITHIN = 25_000;
@@ -13,6 +22,8 @@ export interface MachineView {
   /** Null until the first answer. */
   sessions: SessionInfo[] | null;
   presets: PresetInfo[];
+  /** Null for machines older than version 0.2. */
+  features: Features | null;
   problem: string | null;
 }
 
@@ -22,10 +33,11 @@ const unknown: MachineView = {
   role: "viewer",
   sessions: null,
   presets: [],
+  features: null,
   problem: null,
 };
 
-type Request = Extract<BrowserMessage, { type: "list_sessions" | "create_session" | "close_session" }>;
+type Request = Exclude<Extract<BrowserMessage, { request_id: number }>, { type: "attach" | "upload" }>;
 type WithoutId<T> = T extends unknown ? Omit<T, "request_id"> : never;
 
 interface Pending {
@@ -37,6 +49,7 @@ interface Pending {
 interface Entry {
   socket: MachineSocket;
   pending: Map<number, Pending>;
+  upload: { id: number; file: Upload } | null;
 }
 
 /** Puts "build-2" before "build-10". */
@@ -88,6 +101,47 @@ export class Directory {
     this.refresh(machine);
   }
 
+  async rename(machine: string, session: string, name: string) {
+    await this.request(machine, { type: "rename_session", session, name });
+    this.refresh(machine);
+  }
+
+  async windows(machine: string, session: string): Promise<WindowInfo[]> {
+    const reply = await this.request(machine, { type: "list_windows", session });
+    if (reply.type !== "windows") throw new Error("Unexpected answer from the machine.");
+    return reply.windows;
+  }
+
+  /** `window` is an ID, `next` or `previous`. */
+  async selectWindow(machine: string, session: string, window: string) {
+    await this.request(machine, { type: "select_window", session, window });
+  }
+
+  /** One page of the text in the session's pane, from its end if `before` is null. */
+  async history(machine: string, session: string, before: number | null) {
+    const reply = await this.request(machine, { type: "read_history", session, before });
+    if (reply.type !== "history") throw new Error("Unexpected answer from the machine.");
+    return reply;
+  }
+
+  /** Sends a file and returns its path there. The machine takes one at a time. */
+  async upload(machine: string, file: File, progress: (stored: number) => void, signal: AbortSignal) {
+    const entry = this.entries.get(machine);
+    if (!entry) throw new Error("Not connected. Try again in a moment.");
+    if (entry.upload) throw new Error("Another file is still on its way to this machine.");
+    const id = ++this.lastId;
+    const upload = new Upload(entry.socket, id, file, progress);
+    entry.upload = { id, file: upload };
+    const cancel = () => upload.cancel("Cancelled");
+    signal.addEventListener("abort", cancel);
+    try {
+      return await upload.path;
+    } finally {
+      signal.removeEventListener("abort", cancel);
+      if (entry.upload?.id === id) entry.upload = null;
+    }
+  }
+
   private refresh(machine: string) {
     if (!this.views.get(machine)?.online) return;
     this.request(machine, { type: "list_sessions" }).then(
@@ -95,7 +149,7 @@ export class Directory {
         if (reply.type !== "sessions") return;
         const { presets } = reply;
         const sessions = reply.sessions.toSorted((a, b) => byName.compare(a.name, b.name));
-        this.update(machine, { sessions, presets, problem: null });
+        this.update(machine, { sessions, presets, features: reply.features ?? null, problem: null });
       },
       (error: Error) => this.update(machine, { problem: messageOf(error) }),
     );
@@ -119,11 +173,15 @@ export class Directory {
 
   private add(id: string) {
     const pending = new Map<number, Pending>();
+    const fail = (reason: string) => {
+      failAll(pending, reason);
+      this.entries.get(id)?.upload?.file.fail(reason);
+    };
     const socket = new MachineSocket(id, {
-      message: (message) => this.receive(id, pending, message),
+      message: (message) => this.receive(id, pending, fail, message),
       data: () => undefined,
       lost: () => {
-        failAll(pending, "The connection was lost.");
+        fail("The connection was lost.");
         this.update(id, { connected: false });
       },
       refused: () => this.refused(id),
@@ -132,7 +190,7 @@ export class Directory {
           problem: messageOf(new Error("Too many terminals are open. Close some, also on your other devices.")),
         }),
     });
-    this.entries.set(id, { socket, pending });
+    this.entries.set(id, { socket, pending, upload: null });
     this.update(id, {});
   }
 
@@ -140,19 +198,29 @@ export class Directory {
     const entry = this.entries.get(id);
     this.entries.delete(id);
     entry?.socket.close();
-    if (entry) failAll(entry.pending, "The machine is no longer available.");
+    if (entry) {
+      failAll(entry.pending, "The machine is no longer available.");
+      entry.upload?.file.fail("The machine is no longer available.");
+    }
     this.views = new Map([...this.views].filter(([other]) => other !== id));
     this.emit();
   }
 
-  private receive(id: string, pending: Map<number, Pending>, message: ServiceMessage) {
+  private receive(
+    id: string,
+    pending: Map<number, Pending>,
+    fail: (reason: string) => void,
+    message: ServiceMessage,
+  ) {
     if (message.type === "machine_status") {
       this.update(id, { connected: true, online: message.online, role: message.role });
       if (message.online) this.refresh(id);
-      else failAll(pending, "The machine went offline.");
+      else fail("The machine went offline.");
       return;
     }
     if (!("request_id" in message) || message.request_id === null) return;
+    const upload = this.entries.get(id)?.upload;
+    if (upload?.id === message.request_id) return upload.file.message(message);
     const waiting = pending.get(message.request_id);
     if (!waiting) return;
     pending.delete(message.request_id);

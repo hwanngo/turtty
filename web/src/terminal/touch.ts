@@ -3,6 +3,11 @@ import type { Terminal } from "@xterm/xterm";
 /** Finger movement before a touch counts as scrolling rather than a tap. */
 const SLOP = 10;
 const FRICTION = 0.95;
+/** A swipe sideways is at least this long, clearly flatter than it is high, and quick. */
+const SWIPE = 70;
+const SWIPE_WITHIN = 500;
+/** Phones go back a page when a swipe starts at the edge of the screen. */
+const EDGE = 24;
 
 /** Whole rows to scroll for a movement in pixels, and the part of a row left over. */
 export function rowsOf(pixels: number, rowHeight: number): { rows: number; rest: number } {
@@ -10,12 +15,26 @@ export function rowsOf(pixels: number, rowHeight: number): { rows: number; rest:
   return { rows, rest: pixels - rows * rowHeight };
 }
 
+/** Which window a touch asks for, if it was a swipe. A swipe to the left brings what is on the right. */
+export function swipeOf(from: { x: number; y: number }, to: { x: number; y: number }, took: number, width: number) {
+  const [across, down] = [to.x - from.x, to.y - from.y];
+  if (took > SWIPE_WITHIN || Math.abs(across) < SWIPE || Math.abs(across) < 2.5 * Math.abs(down)) return null;
+  if (from.x < EDGE || from.x > width - EDGE) return null;
+  return across < 0 ? "next" : "previous";
+}
+
 /**
  * Scrolls full-screen programs by touch. xterm.js only scrolls its own history that way, which
  * tmux does not use, so the movement is turned into mouse wheel events.
  */
-export function scrollByTouch(element: HTMLElement, terminal: Terminal, onUnavailable: () => void): () => void {
+export function scrollByTouch(
+  element: HTMLElement,
+  terminal: Terminal,
+  onUnavailable: () => void,
+  onSwipe: (to: "next" | "previous") => void,
+): () => void {
   let from: { x: number; y: number } | null = null;
+  let since = 0;
   let last = { y: 0, at: 0 };
   let moving = false;
   let speed = 0;
@@ -46,6 +65,7 @@ export function scrollByTouch(element: HTMLElement, terminal: Terminal, onUnavai
     const touch = event.touches.length === 1 ? event.touches[0] : undefined;
     from = touch ? { x: touch.clientX, y: touch.clientY } : null;
     last = { y: from?.y ?? 0, at: event.timeStamp };
+    since = event.timeStamp;
     moving = false;
     speed = rest = 0;
   };
@@ -66,6 +86,12 @@ export function scrollByTouch(element: HTMLElement, terminal: Terminal, onUnavai
     scroll(pixels);
   };
   const end = (event: TouchEvent) => {
+    const touch = event.changedTouches[0];
+    const swipe =
+      !moving && from && touch && event.touches.length === 0
+        ? swipeOf(from, { x: touch.clientX, y: touch.clientY }, event.timeStamp - since, innerWidth)
+        : null;
+    if (swipe) return onSwipe(swipe);
     // A finger that rested before lifting does not flick.
     if (moving && event.timeStamp - last.at < 60) frame = requestAnimationFrame(coast);
   };

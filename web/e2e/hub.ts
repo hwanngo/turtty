@@ -10,7 +10,13 @@ const binary = process.env.TURTTY ?? resolve(import.meta.dirname, "../../target/
 export class TestHub {
   readonly dir = mkdtempSync("/tmp/tb-e2e-");
   // tmux keeps its sockets here, so nothing can reach the server you work in.
-  private readonly env = { ...process.env, TMUX_TMPDIR: this.dir, PS1: "$ " };
+  private readonly env = {
+    ...process.env,
+    TMUX_TMPDIR: this.dir,
+    PS1: "$ ",
+    // As the installed service has it. Without it, sh takes accented letters for commands.
+    LANG: process.platform === "darwin" ? "en_US.UTF-8" : "C.UTF-8",
+  };
   private child: ChildProcess | undefined;
   private readonly agents: ChildProcess[] = [];
   private log = "";
@@ -24,7 +30,7 @@ export class TestHub {
       mkdirSync(join(this.dir, "config"));
       writeFileSync(
         join(this.dir, "config/config.toml"),
-        `[tmux]\nprogram = "${this.tmuxProgram()}"\n\n[[presets]]\nname = "Shell"\ncommand = ["sh"]\n`,
+        `[tmux]\nprogram = "${this.tmuxProgram()}"\n\n[[presets]]\nname = "Shell"\ncommand = ["sh"]\n\n[uploads]\ndirectory = "${join(this.dir, "uploads")}"\n`,
       );
     }
     this.child = spawn(
@@ -56,7 +62,7 @@ export class TestHub {
   startAgent(pairCommand: string): ChildProcess {
     const config = join(this.dir, "second");
     mkdirSync(config);
-    writeFileSync(join(config, "config.toml"), `[tmux]\nprogram = "${this.tmuxProgram()}"\n`);
+    writeFileSync(join(config, "config.toml"), `[tmux]\nprogram = "${this.tmuxProgram()}"\n\n[uploads]\nenabled = false\n`);
     const env = { ...this.env, TURTTY_CONFIG_DIR: config };
     execFileSync(binary, pairCommand.split(" ").slice(1), { env, stdio: "pipe" });
     const agent = spawn(binary, ["agent"], { env, stdio: "ignore" });
@@ -124,7 +130,7 @@ export async function becomeOwner(page: Page, hub: TestHub) {
 export async function newSession(page: Page, name: string) {
   // The hub's own machine joins a moment after the owner account exists.
   await page.getByRole("button", { name: /^New session on/ }).click({ timeout: 8_000 });
-  await page.getByLabel("Name").fill(name);
+  await page.getByLabel("Name", { exact: true }).fill(name);
   await page.getByRole("button", { name: "Create" }).click();
   // Until the new tab is in front, the previous terminal would answer the next check.
   await expect(page.locator("main li").getByRole("link", { name, exact: true })).toHaveAttribute("aria-current", "page");

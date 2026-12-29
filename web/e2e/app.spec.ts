@@ -270,9 +270,12 @@ test("shows which sessions rang, what they run, and spares hidden terminals", as
 
   await nav.getByRole("link", { name: "busy" }).click();
   await terminal(owner).locator("textarea").focus();
-  await owner.keyboard.press("Control+c");
-  await type(owner, "echo ba''ck");
-  await expect(rows(owner)).toContainText("back", { timeout: 3_000 });
+  // sh misses the key when it comes between two commands of its loop.
+  await expect(async () => {
+    await owner.keyboard.press("Control+c");
+    await type(owner, "echo ba''ck");
+    await expect(rows(owner)).toContainText("back", { timeout: 1_000 });
+  }).toPass({ timeout: 5_000 });
   // Opening the session is looking at it.
   await waiting.click();
   await expect(waiting.getByRole("img", { name: "Bell" })).toHaveCount(0, { timeout: 12_000 });
@@ -494,10 +497,12 @@ test("asks before a link that hides its address, and opens others at once", asyn
   const click = async (line: number) => {
     const box = await rows(owner).locator("> div").nth(line).boundingBox();
     if (!box) throw new Error("no such line");
-    // xterm.js looks for links once when the mouse comes to a line.
-    await owner.mouse.move(box.x + 60, box.y + 4 * box.height);
-    await owner.mouse.move(box.x + 60, box.y + box.height / 2);
-    await expect(terminal(owner).locator(".xterm-cursor-pointer")).toHaveCount(1);
+    // xterm.js looks for links once when the mouse comes to a line, perhaps before the link is there.
+    await expect(async () => {
+      await owner.mouse.move(box.x + 60, box.y + 4 * box.height);
+      await owner.mouse.move(box.x + 60, box.y + box.height / 2);
+      await expect(terminal(owner).locator(".xterm-cursor-pointer")).toHaveCount(1, { timeout: 500 });
+    }).toPass({ timeout: 5_000 });
     await owner.mouse.click(box.x + 60, box.y + box.height / 2);
   };
   await click(1);
@@ -771,7 +776,7 @@ test("one key that brings two characters types each once, also for screen reader
 test("text after flags and new emoji stays in its column", async ({ owner, hub }) => {
   await newSession(owner, "emoji");
   writeFileSync(join(hub.dir, "emoji"), ["ab", "日", "🇻🇳", "👨‍👩‍👧", "👍🏽", "🥹"].map((text) => `${text}|\n`).join(""));
-  await type(owner, `clear; cat ${hub.dir}/emoji; echo done`);
+  await type(owner, `clear; cat ${hub.dir}/emoji; echo do''ne`);
   await expect(rows(owner)).toContainText("done");
   const columns = () =>
     rows(owner).locator("> div").evaluateAll((lines) =>

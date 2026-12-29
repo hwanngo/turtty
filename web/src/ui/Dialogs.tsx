@@ -33,7 +33,7 @@ export function NewSession({ machine, view, directory, onClose, onCreated }: New
           label={t.name}
           value={name}
           onChange={(event) => setName(event.target.value)}
-          autoFocus
+          data-first
           autoComplete="off"
           autoCapitalize="none"
           spellCheck={false}
@@ -57,6 +57,49 @@ export function NewSession({ machine, view, directory, onClose, onCreated }: New
           <Button onClick={onClose}>{t.cancel}</Button>
           <Button type="submit" variant="primary" disabled={busy || !preset}>
             {t.create}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+interface RenameSessionProps {
+  machine: Machine;
+  session: SessionInfo;
+  directory: Directory;
+  onClose: () => void;
+}
+
+export function RenameSession({ machine, session, directory, onClose }: RenameSessionProps) {
+  const t = useT();
+  const [name, setName] = useState(session.name);
+  const { busy, error, run } = useAction();
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const unchanged = name.trim() === session.name;
+    if (unchanged || (await run(() => directory.rename(machine.id, session.id, name.trim())))) onClose();
+  };
+  return (
+    <Dialog title={t.renameOne(session.name)} onClose={onClose}>
+      <form className="grid gap-4" onSubmit={(event) => void submit(event)}>
+        <Field
+          label={t.name}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          onFocus={(event) => event.target.select()}
+          data-first
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          maxLength={64}
+          required
+        />
+        <Problem>{error}</Problem>
+        <div className="flex justify-end gap-2">
+          <Button onClick={onClose}>{t.cancel}</Button>
+          <Button type="submit" variant="primary" disabled={busy}>
+            {t.save}
           </Button>
         </div>
       </form>

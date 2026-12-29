@@ -2,10 +2,17 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { type IViewportRange, Terminal } from "@xterm/xterm";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { type SavedCommand, messageOf } from "../api";
+import type { Directory } from "../directory";
 import { translateError, useLocale, useT } from "../i18n";
 import { useDarkTerminal, usePrefs } from "../prefs";
+import type { Features } from "../protocol";
 import { MachineSocket } from "../socket";
-import { Button, Dialog, Icon, Problem } from "../ui/kit";
+import { SavedCommands } from "../ui/SavedCommands";
+import { Button, Dialog, Icon, type IconName, IconButton, Problem } from "../ui/kit";
+import { Reader } from "./Reader";
+import { Windows } from "./Windows";
 import { Attachment, type AttachmentState } from "./attachment";
 import {
   type Arrow,
@@ -24,6 +31,7 @@ import {
 } from "./keys";
 import * as themes from "./theme";
 import { scrollByTouch } from "./touch";
+import { filesOf, useUploads } from "./useUploads";
 import { matchTmuxWidths } from "./widths";
 
 interface Props {
@@ -32,6 +40,11 @@ interface Props {
   active: boolean;
   onBell: () => void;
   onLeave: () => void;
+  directory: Directory | null;
+  /** Null until known, and for machines older than version 0.2. */
+  features: Features | null;
+  /** Where the terminal in front shows its buttons. */
+  toolbar: HTMLElement | null;
   refused: (machine: string) => Promise<boolean>;
 }
 
@@ -40,7 +53,8 @@ interface Handle {
   fit: () => void;
   attachment: Attachment;
   send: (text: string) => void;
-  paste: (text: string) => void;
+  /** Returns false if it was too much. */
+  paste: (text: string) => boolean;
 }
 
 /** Text a program wants to copy. A newer one waits, or it could slip in just before the click. */
@@ -69,11 +83,11 @@ const fontFamily =
 // Ahead of the first terminal, which would otherwise start in another font and change its size.
 void document.fonts.load(`14px "${FONT}"`).catch(() => undefined);
 
-export function TerminalPane({ machine, session, active, onBell, onLeave, refused }: Props) {
+export function TerminalPane(props: Props) {
+  const { machine, session, active, onBell, onLeave, directory, features, toolbar, refused } = props;
   const container = useRef<HTMLDivElement>(null);
   const handle = useRef<Handle | null>(null);
   const offered = useRef<HTMLDivElement>(null);
-  const bell = useRef(onBell);
   const control = useRef(false);
   const [status, setStatus] = useState<Status>({ state: { kind: "connecting" }, viewer: false });
   const [notice, setNotice] = useState<string | null>(null);
@@ -81,10 +95,34 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
   const [link, setLink] = useState<Link | null>(null);
   const [controlOn, setControlOn] = useState(false);
   const [screenText, setScreenText] = useState<string | null>(null);
+  const [open, setOpen] = useState<"windows" | "commands" | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const chooser = useRef<HTMLInputElement>(null);
   const [touchHint, setTouchHint] = useState<"unseen" | "shown" | "seen">("unseen");
   const { fontSize, screenReader } = usePrefs();
   const locale = useLocale();
   const t = useT();
+
+  /** Pastes at the prompt, unless nobody can type there now. */
+  const insert = (text: string) => {
+    const known = handle.current;
+    if (!known || known.attachment.viewer || known.attachment.state.kind !== "live") return false;
+    return known.paste(text);
+  };
+  const uploads = useUploads({
+    directory,
+    machine,
+    limit: features?.max_upload ?? 0,
+    type: insert,
+    say: setNotice,
+  });
+  const hasWindows = features !== null && session.startsWith("tmux:");
+  const swipe = (to: "next" | "previous") => {
+    if (!hasWindows || status.viewer) return;
+    directory?.selectWindow(machine, session, to).catch((error: unknown) => setNotice(messageOf(error)));
+  };
+  /** What the terminal calls, which outlives many renders. */
+  const latest = useRef({ bell: onBell, files: uploads.send, swipe });
 
   const holdControl = (on: boolean) => {
     control.current = on;
@@ -92,7 +130,7 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
   };
 
   useEffect(() => {
-    bell.current = onBell;
+    latest.current = { bell: onBell, files: uploads.send, swipe };
   });
 
   useEffect(() => {
@@ -193,10 +231,11 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
       const recently = Date.now() - pasted.at < PASTE_WINDOW ? pasted.length : 0;
       if (recently + length > MAX_PASTE) {
         setNotice(translateError("That is too much to paste at once. Copy the file to the machine instead."));
-        return;
+        return false;
       }
       pasted = { at: Date.now(), length: recently + length };
       terminal.paste(cleanPaste(text));
+      return true;
     };
     // For screen readers, xterm.js ignores text that no key brought, such as from dictation.
     let keyed = false;
@@ -216,13 +255,17 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
     const pasteEvent = (event: ClipboardEvent) => {
       event.preventDefault();
       event.stopPropagation();
-      paste(event.clipboardData?.getData("text/plain") ?? "");
+      const text = event.clipboardData?.getData("text/plain") ?? "";
+      // Spreadsheets add a picture of the text.
+      const files = text === "" ? filesOf(event.clipboardData) : [];
+      if (files.length > 0) void latest.current.files(files);
+      else paste(text);
     };
     element.addEventListener("paste", pasteEvent, true);
     terminal.onBinary((data) => attachment.input(Uint8Array.from(data, (c) => c.charCodeAt(0))));
     terminal.onResize((size) => attachment.resized(size));
     terminal.onBell(() => {
-      if (!attachment.replaying) bell.current();
+      if (!attachment.replaying) latest.current.bell();
     });
     terminal.parser.registerOscHandler(52, (data) => {
       const text = attachment.replaying ? null : clipboardOffer(data);
@@ -250,8 +293,11 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
     };
     const observer = new ResizeObserver(refit);
     observer.observe(element);
-    const stopTouch = scrollByTouch(element, terminal, () =>
-      setTouchHint((hint) => (hint === "unseen" ? "shown" : hint)),
+    const stopTouch = scrollByTouch(
+      element,
+      terminal,
+      () => setTouchHint((hint) => (hint === "unseen" ? "shown" : hint)),
+      (to) => latest.current.swipe(to),
     );
     // xterm.js remembers how wide each character was in the substitute font. Only a changed option clears that.
     const remeasure = ({ fontfaces }: FontFaceSetLoadEvent) => {
@@ -370,12 +416,43 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
   };
   const paste = async () => {
     try {
-      handle.current?.paste(await navigator.clipboard.readText());
+      const { clipboard } = navigator;
+      const items = features?.max_upload && "read" in clipboard ? await clipboard.read() : null;
+      const picture = items?.every((item) => !item.types.includes("text/plain"))
+        ? items.flatMap((item) => item.types.filter((type) => type.startsWith("image/")).map((type) => ({ item, type })))[0]
+        : undefined;
+      if (picture) {
+        const { item, type } = picture;
+        await uploads.send([new File([await item.getType(type)], `image.${type.slice(6).split("+")[0]}`, { type })]);
+      } else if (items) {
+        const text = items.find((item) => item.types.includes("text/plain"));
+        handle.current?.paste(text ? await (await text.getType("text/plain")).text() : "");
+      } else {
+        handle.current?.paste(await clipboard.readText());
+      }
     } catch {
       setNotice(t.noPasting);
     }
   };
   const { state, viewer } = status;
+  const pick = (command: SavedCommand) => {
+    setOpen(null);
+    // A line end would press Enter, whether or not that is wanted.
+    if (!insert(command.text.replace(/[\r\n]+$/, ""))) setNotice(t.cannotTypeNow);
+    else if (command.enter === 1) press("\r");
+  };
+  // On a touch screen, operators have them among the extra keys.
+  const actions: Action[] = [{ label: t.readTitle, icon: "search" }];
+  if (hasWindows && !viewer) actions.push({ label: t.windows, icon: "windows" });
+  if (!viewer) actions.push({ label: t.savedCommands, icon: "bolt" });
+  if (features?.max_upload && !viewer) actions.push({ label: t.sendFiles, icon: "attach" });
+  const act = (icon: IconName) => {
+    // Dialogs give the focus back to where it was, so that typing goes on in the terminal.
+    focus();
+    if (icon === "search") showText();
+    else if (icon === "attach") chooser.current?.click();
+    else setOpen(icon === "windows" ? "windows" : "commands");
+  };
 
   return (
     <div
@@ -384,7 +461,35 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
       aria-hidden={!active}
       data-state={state.kind}
       data-testid="terminal"
+      onDragOver={(event) => {
+        if (viewer || !event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+      }}
+      onDrop={(event) => {
+        if (!dragging) return;
+        event.preventDefault();
+        setDragging(false);
+        void uploads.send(filesOf(event.dataTransfer));
+      }}
     >
+      {active && toolbar && (
+        <Actions into={toolbar} actions={actions} onPress={act} className={viewer ? "" : "pointer-coarse:hidden!"} />
+      )}
+      <input
+        ref={chooser}
+        type="file"
+        multiple
+        hidden
+        aria-label={t.sendFiles}
+        onChange={({ currentTarget: input }) => {
+          void uploads.send([...(input.files ?? [])]);
+          input.value = "";
+        }}
+      />
       {viewer && <Banner>{t.watching}</Banner>}
       {state.kind === "connecting" && <Banner delayed>{t.connecting}</Banner>}
       {state.kind === "offline" && (
@@ -405,6 +510,12 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
             </Button>
           }>
           {state.kind === "detached" ? t.detached : translateError(state.message)}
+        </Banner>
+      )}
+      {uploads.sending && (
+        <Banner action={<Button onClick={uploads.cancel}>{t.cancel}</Button>}>
+          <span className="wrap-anywhere">{t.sendingFile(uploads.sending.name)}</span>{" "}
+          <span className="text-soft tabular-nums">{uploads.sending.percent}%</span>
         </Banner>
       )}
       {notice && (
@@ -428,6 +539,11 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
         <div className={`h-full p-1.5 wide:py-3 wide:pr-1 wide:pl-3 ${viewer ? "overflow-auto" : "overflow-hidden"}`}>
           <div ref={container} className="isolate h-full" />
         </div>
+        {dragging && (
+          <div className="pointer-events-none absolute inset-2 grid place-items-center rounded-xl border-2 border-dashed border-accent bg-panel/90 p-4 text-center font-medium">
+            {features?.max_upload ? t.dropFiles : t.takesNoFiles}
+          </div>
+        )}
         {offer && (
           // Above the terminal: taking room from it would change the size of the session for everyone.
           <div
@@ -503,9 +619,11 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
           </Key>
           <Key onPress={() => press("\x03")}>^C</Key>
           <Key onPress={() => void paste()}>{t.paste}</Key>
-          <Key onPress={showText} label={t.selectText}>
-            <Icon name="copy" className="size-4.5" />
-          </Key>
+          {actions.map(({ label, icon }) => (
+            <Key key={icon} onPress={() => act(icon)} label={label}>
+              <Icon name={icon} className="size-4.5" />
+            </Key>
+          ))}
           <Key onPress={() => press("\x1b[Z")}>⇧Tab</Key>
           {["|", "~", "/", "-"].map((key) => (
             <Key key={key} onPress={() => press(key)}>
@@ -544,15 +662,42 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
         </Dialog>
       )}
       {screenText !== null && (
-        <Dialog title={t.selectText} onClose={() => setScreenText(null)}>
-          <p className="text-sm text-soft">{t.selectTextDetail}</p>
-          <pre className="max-h-[50dvh] overflow-auto rounded-lg border border-line bg-page p-3 text-xs select-text">
-            {screenText}
-          </pre>
-        </Dialog>
+        <Reader
+          screen={screenText}
+          read={hasWindows && !viewer && directory ? (before) => directory.history(machine, session, before) : null}
+          onClose={() => setScreenText(null)}
+        />
       )}
+      {open === "windows" && directory && (
+        <Windows
+          load={() => directory.windows(machine, session)}
+          select={(window) => directory.selectWindow(machine, session, window)}
+          onClose={() => setOpen(null)}
+        />
+      )}
+      {open === "commands" && <SavedCommands onPick={pick} onClose={() => setOpen(null)} />}
     </div>
   );
+}
+
+interface Action {
+  label: string;
+  icon: IconName;
+}
+
+interface ActionsProps {
+  into: HTMLElement;
+  actions: Action[];
+  onPress: (icon: IconName) => void;
+  className: string;
+}
+
+/** The buttons of the terminal in front, beside the tabs. */
+function Actions({ into, actions, onPress, className }: ActionsProps) {
+  const buttons = actions.map(({ label, icon }) => (
+    <IconButton key={icon} label={label} icon={icon} className={className} onClick={() => onPress(icon)} />
+  ));
+  return createPortal(buttons, into);
 }
 
 function openLink(uri: string) {

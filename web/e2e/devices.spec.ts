@@ -93,6 +93,12 @@ for (const [locale, t] of Object.entries(languages)) {
   test(`fits every device in ${locale}`, async ({ owner, hub }) => {
     test.setTimeout(90_000);
     await newSession(owner, "a-session-with-a-rather-long-name");
+    await owner.evaluate(async () => {
+      const name = "Restart the development server and follow its log";
+      const body = JSON.stringify({ name, text: `docker compose restart web && docker compose logs -f web`, enter: true });
+      const answer = await fetch("/api/commands", { method: "POST", body, headers: { "content-type": "application/json" } });
+      if (!answer.ok) throw new Error(await answer.text());
+    });
     await Promise.all(
       Object.entries(sizes).map(async ([name, options]) => {
         const page = await openDevice(owner, hub, { ...options, locale });
@@ -122,6 +128,21 @@ for (const [locale, t] of Object.entries(languages)) {
         await page.getByRole("navigation").getByRole("link", { name: "a-session-with" }).click();
         await expect(terminal(page)).toHaveAttribute("data-state", "live");
         await check("terminal");
+        const press = (name: string) => page.getByRole("button", { name, exact: true }).click();
+        await press(t.readTitle);
+        await expect(page.getByRole("dialog").getByRole("document")).toHaveAttribute("aria-busy", "false");
+        await page.getByLabel(t.searchText).fill("a");
+        await check("read");
+        await press(t.close);
+        await press(t.windows);
+        await expect(page.getByRole("dialog").getByRole("listitem")).toHaveCount(1);
+        await check("windows");
+        await press(t.close);
+        await press(t.savedCommands);
+        await expect(page.getByRole("dialog").getByRole("listitem")).toHaveCount(1);
+        await check("commands");
+        await press(t.addCommand);
+        await check("add-command");
         await page.context().close();
       }),
     );
@@ -343,7 +364,7 @@ test("scrolls tmux by touch and types with the extra keys", async ({ hub, browse
   await phone.keyboard.type("q");
   await expect(rows(phone)).toContainText("200");
 
-  await phone.getByRole("button", { name: "Select text" }).click();
-  await expect(phone.locator("dialog pre")).toContainText("199\n200");
+  await phone.getByRole("button", { name: "Read and search" }).click();
+  await expect(phone.getByRole("dialog").getByRole("document")).toContainText("199\n200");
   await context.close();
 });

@@ -7,7 +7,7 @@ import type { SessionInfo } from "./protocol";
 import { renewPush } from "./push";
 import { go, machineLink, parseRoute, useHash } from "./route";
 import { TerminalPane } from "./terminal/TerminalPane";
-import { AddMachine, NewSession } from "./ui/Dialogs";
+import { AddMachine, NewSession, RenameSession } from "./ui/Dialogs";
 import { MachinePage } from "./ui/MachinePage";
 import { Overview } from "./ui/Overview";
 import { Page } from "./ui/Page";
@@ -75,7 +75,10 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
   const [adding, setAdding] = useState(false);
   const [creating, setCreating] = useState<Machine | null>(null);
   const [ending, setEnding] = useState<{ machine: Machine; session: SessionInfo } | null>(null);
+  const [renaming, setRenaming] = useState<{ machine: Machine; session: SessionInfo } | null>(null);
   const [searching, setSearching] = useState(false);
+  /** Where the terminal in front puts its buttons. */
+  const [toolbar, setToolbar] = useState<HTMLElement | null>(null);
   const { sidebar } = usePrefs();
   const [ringing, setRinging] = useState<ReadonlySet<string>>(new Set());
 
@@ -197,6 +200,7 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
           onSearch={() => setSearching(true)}
           onCreate={setCreating}
           onEnd={(on, session) => setEnding({ machine: on, session })}
+          onRename={(on, session) => setRenaming({ machine: on, session })}
         />
       </aside>
       <main
@@ -242,6 +246,7 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
               );
             })}
           </ul>
+          <div ref={setToolbar} className="flex shrink-0" />
         </div>
         <div className="relative min-h-0 flex-1 overflow-hidden wide:rounded-xl wide:border wide:border-line">
           {tabs.map((tab) => {
@@ -252,6 +257,9 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
                   machine={tab.machine}
                   session={tab.session}
                   active={key === active}
+                  directory={directory}
+                  features={views.get(tab.machine)?.features ?? null}
+                  toolbar={toolbar}
                   onBell={() => setRinging((current) => new Set(current).add(key))}
                   onLeave={() => close(tab)}
                   refused={refused}
@@ -309,6 +317,9 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
             go(machineLink(creating.id, session.id));
           }}
         />
+      )}
+      {renaming && directory && (
+        <RenameSession {...renaming} directory={directory} onClose={() => setRenaming(null)} />
       )}
       {ending && directory && (
         <Confirm

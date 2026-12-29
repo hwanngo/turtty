@@ -20,6 +20,18 @@ export interface SessionInfo {
   command?: string | null;
   active_at?: number | null;
 }
+/** What a machine offers since version 0.2. */
+export interface Features {
+  /** Largest file it takes, in bytes, or 0. */
+  max_upload: number;
+}
+export interface WindowInfo {
+  id: string;
+  index: number;
+  name: string;
+  active: boolean;
+  bell: boolean;
+}
 export interface PresetInfo {
   name: string;
   backend: string;
@@ -29,6 +41,12 @@ export type BrowserMessage =
   | { type: "list_sessions"; request_id: number }
   | { type: "create_session"; request_id: number; preset: string; name: string }
   | { type: "close_session"; request_id: number; session: string }
+  | { type: "rename_session"; request_id: number; session: string; name: string }
+  | { type: "list_windows"; request_id: number; session: string }
+  | { type: "select_window"; request_id: number; session: string; window: string }
+  | { type: "read_history"; request_id: number; session: string; before: number | null }
+  | { type: "upload"; request_id: number; name: string; size: number }
+  | { type: "cancel_upload" }
   | { type: "attach"; request_id: number; session: string; size: TermSize; resume: Resume | null }
   | { type: "detach" }
   | { type: "leave" }
@@ -46,7 +64,19 @@ export type ErrorCode =
   | "backend";
 
 export type ServiceMessage =
-  | { type: "sessions"; request_id: number; sessions: SessionInfo[]; presets: PresetInfo[] }
+  | {
+      type: "sessions";
+      request_id: number;
+      sessions: SessionInfo[];
+      presets: PresetInfo[];
+      /** Older machines leave it out, and older hubs do too. */
+      features?: Features | null;
+    }
+  | { type: "renamed"; request_id: number }
+  | { type: "windows"; request_id: number; windows: WindowInfo[] }
+  | { type: "history"; request_id: number; text: string; before: number | null }
+  | { type: "upload_progress"; request_id: number; received: number }
+  | { type: "uploaded"; request_id: number; path: string }
   | { type: "created"; request_id: number; session: SessionInfo }
   | { type: "closed"; request_id: number }
   | {
@@ -66,11 +96,14 @@ export type ServiceMessage =
 
 export const CloseCode = { revoked: 4001, protocol: 4003, tooSlow: 4008 } as const;
 export const MAX_PAYLOAD = 16 * 1024;
+/** Bytes of a file that may be sent beyond what the machine has stored. */
+export const UPLOAD_WINDOW = 256 * 1024;
 
 const HEADER = 14;
 const VERSION = 1;
 const OUTPUT = 1;
 const INPUT = 2;
+const UPLOAD = 3;
 
 export interface OutputFrame {
   offset: number;
@@ -98,4 +131,14 @@ export function encodeInput(input: Uint8Array): Uint8Array<ArrayBuffer>[] {
     frames.push(frame);
   }
   return frames;
+}
+
+/** One part of a file, at most `MAX_PAYLOAD` bytes. */
+export function encodeUpload(offset: number, part: Uint8Array): Uint8Array<ArrayBuffer> {
+  const frame = new Uint8Array(HEADER + part.length);
+  frame[0] = VERSION;
+  frame[1] = UPLOAD;
+  new DataView(frame.buffer).setBigUint64(6, BigInt(offset));
+  frame.set(part, HEADER);
+  return frame;
 }

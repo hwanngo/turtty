@@ -63,3 +63,7 @@ test("no translation drops a name, a number or a command", () => {
     }
   }
 });
+
+test("the words of every translation are spaced and quoted as its language does", () => {
+  for (const [key, text] of Object.entries(zh)) if (typeof text === "string") expect(text, key).not.toMatch(/[,;?!]/);
+});

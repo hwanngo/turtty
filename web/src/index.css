@@ -198,3 +198,12 @@
     animation: none !important;
   }
 }
+
+/* What was found in the text of a terminal. */
+::highlight(found) {
+  background: light-dark(#df8e1d66, #f9e2af40);
+}
+::highlight(found-current) {
+  background: var(--warn);
+  color: var(--page);
+}

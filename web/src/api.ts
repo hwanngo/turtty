@@ -63,6 +63,13 @@ export interface CodeDetails {
   machine?: string | null;
   role?: Role | null;
 }
+export interface SavedCommand {
+  id: string;
+  name: string;
+  text: string;
+  /** 1 to press Enter after it. */
+  enter: number;
+}
 export interface NewCode {
   code: string;
   expires_at: number;
@@ -195,6 +202,10 @@ export const api = {
   cancelInvite: (invite: string) => request("DELETE", `invites/${id(invite)}`),
   users: () => request<Account[]>("GET", "users"),
   removeUser: (user: string) => verified(() => request("DELETE", `users/${id(user)}`)),
+  commands: () => request<SavedCommand[]>("GET", "commands"),
+  saveCommand: (command: string | null, body: { name: string; text: string; enter: boolean }) =>
+    command === null ? request("POST", "commands", body) : request("PATCH", `commands/${id(command)}`, body),
+  removeCommand: (command: string) => request("DELETE", `commands/${id(command)}`),
   pushKey: () => request<{ public_key: string }>("GET", "push"),
   subscribe: (body: { endpoint: string; public_key: string; auth: string }) => request("POST", "push", body),
   unsubscribe: (endpoint: string) => request("DELETE", "push", { endpoint }),

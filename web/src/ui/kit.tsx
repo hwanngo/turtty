@@ -3,6 +3,7 @@ import {
   type InputHTMLAttributes,
   type ReactNode,
   type RefObject,
+  type TextareaHTMLAttributes,
   useEffect,
   useId,
   useRef,
@@ -18,6 +19,11 @@ const icons = {
   close: "M6 6l12 12M18 6 6 18",
   back: "M15 5l-7 7 7 7",
   down: "m7 10 5 5 5-5",
+  up: "m7 14 5-5 5 5",
+  windows: "M4 7h13v12H4zM4 11h13M8 4h12v11",
+  attach: "m19 11-7.5 7.5a4.5 4.5 0 0 1-6.4-6.4l8-8a3 3 0 0 1 4.3 4.3l-7.9 7.9a1.5 1.5 0 0 1-2.1-2.1L14.5 7",
+  bolt: "M13 3 5 14h6l-1 7 8-11h-6z",
+  edit: "M4 20h4L19 9l-4-4L4 16zM13 7l4 4",
   machine: "M4 5h16v11H4zM9 20h6M12 16v4",
   settings: "M4 7h10M18 7h2M4 17h2M10 17h10M14 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M6 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
   copy: "M9 9h11v11H9zM5 15H4V4h11v1",
@@ -96,6 +102,38 @@ export function Field({ label, hint, ...rest }: InputHTMLAttributes<HTMLInputEle
         </p>
       )}
     </div>
+  );
+}
+
+export function TextArea({ label, ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement> & { label: string }) {
+  const id = useId();
+  return (
+    <div className="grid gap-1.5">
+      <label htmlFor={id} className="text-sm font-medium">
+        {label}
+      </label>
+      <textarea id={id} className={`${fieldStyle} resize-y py-2 font-mono!`} {...rest} />
+    </div>
+  );
+}
+
+interface CheckboxProps {
+  label: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}
+
+export function Checkbox({ label, checked, onChange }: CheckboxProps) {
+  return (
+    <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm mouse:min-h-8">
+      <input
+        type="checkbox"
+        className="size-4 shrink-0 accent-accent"
+        checked={checked}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+      {label}
+    </label>
   );
 }
 
@@ -207,12 +245,14 @@ export function useAction() {
   return { busy, error, run };
 }
 
-/** Opens a dialog while it is shown. Afterwards, typing goes where it went before. */
+/** Opens a dialog while it is shown, at its `data-first` field. Afterwards, typing goes where it went before. */
 export function useModal(ref: RefObject<HTMLDialogElement | null>) {
   useEffect(() => {
     const before = document.activeElement;
     const dialog = ref.current;
     dialog?.showModal();
+    // It would start at the first button. On a phone, a field would open the keyboard at once.
+    if (!matchMedia("(pointer: coarse)").matches) dialog?.querySelector<HTMLElement>("[data-first]")?.focus();
     return () => {
       dialog?.close();
       // The browser cannot do this for a dialog that has left the page already.
@@ -221,7 +261,15 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>) {
   }, [ref]);
 }
 
-export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+interface DialogProps {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  /** As large as the screen allows, for things to read. */
+  large?: boolean;
+}
+
+export function Dialog({ title, onClose, children, large }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   const t = useT();
@@ -234,7 +282,11 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
         event.preventDefault();
         onClose();
       }}
-      className="max-h-[90dvh] w-full max-w-none overflow-y-auto rounded-t-2xl border border-line bg-panel pb-[env(safe-area-inset-bottom)] text-ink shadow-2xl wide:max-w-md wide:rounded-2xl"
+      className={`w-full max-w-none rounded-t-2xl border border-line bg-panel pb-[env(safe-area-inset-bottom)] text-ink shadow-2xl wide:rounded-2xl ${
+        large
+          ? "h-[calc(var(--visible-height,100dvh)-1.5rem)] max-h-none flex-col overflow-hidden open:flex wide:max-w-5xl"
+          : "max-h-[90dvh] overflow-y-auto wide:max-w-md"
+      }`}
     >
       <div className="flex items-center justify-between gap-2 pt-3 pr-3 pb-2 pl-5">
         <h2 id={id} className="min-w-0 text-lg font-semibold wrap-anywhere">
@@ -242,7 +294,7 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
         </h2>
         <IconButton label={t.close} icon="close" onClick={onClose} />
       </div>
-      <div className="grid grid-cols-1 gap-4 px-5 pb-5">{children}</div>
+      <div className={`gap-4 px-5 pb-5 ${large ? "flex min-h-0 flex-1 flex-col" : "grid grid-cols-1"}`}>{children}</div>
     </dialog>
   );
 }
