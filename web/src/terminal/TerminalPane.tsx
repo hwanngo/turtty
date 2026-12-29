@@ -1,7 +1,6 @@
 import { FitAddon } from "@xterm/addon-fit";
-import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
-import { Terminal } from "@xterm/xterm";
+import { type IViewportRange, Terminal } from "@xterm/xterm";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { translateError, useLocale, useT } from "../i18n";
 import { useDarkTerminal, usePrefs } from "../prefs";
@@ -15,15 +14,17 @@ import {
   cleanPaste,
   clipboardOffer,
   isReport,
-  linkText,
   MAX_PASTE,
+  PASTE_WINDOW,
   pageKey,
   safeLink,
+  tellsAddress,
   visible,
   withControl,
 } from "./keys";
 import * as themes from "./theme";
 import { scrollByTouch } from "./touch";
+import { matchTmuxWidths } from "./widths";
 
 interface Props {
   machine: string;
@@ -94,6 +95,19 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
   useEffect(() => {
     const element = container.current;
     if (!element) return;
+    /** The text of some columns, without what the program has concealed. */
+    const shown = (row: number, from: number, to: number) => {
+      const line = terminal.buffer.active.getLine(row - 1);
+      let text = "";
+      for (let x = from - 1; x < to; x += 1) {
+        const cell = line?.getCell(x);
+        // The second half of a wide character has no width.
+        if (cell && !cell.isInvisible() && cell.getWidth() > 0) text += cell.getChars() || " ";
+      }
+      return text.trimEnd();
+    };
+    /** Where the address under the mouse is written. */
+    let written: IViewportRange | undefined;
     const terminal = new Terminal({
       allowProposedApi: true,
       cursorBlink: true,
@@ -106,24 +120,34 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
       scrollback: 5000,
       linkHandler: {
         activate: (_, uri, { start, end }) => {
-          const line = (row: number, ...columns: number[]) =>
-            terminal.buffer.active.getLine(row - 1)?.translateToString(false, ...columns);
-          const text = linkText(
-            line(start.y, start.x - 1, end.x)?.trimEnd() ?? "",
-            { start: start.x === 1, end: end.x >= terminal.cols },
-            (offset) => line(start.y + offset),
-          );
+          const text = shown(start.y, start.x, end.x);
           const address = safeLink(uri);
-          if (address === safeLink(text)) openLink(uri);
+          if (address && tellsAddress(text, address, end.x >= terminal.cols)) openLink(uri);
           else if (address) setLink({ text, address });
         },
       },
     });
     const fit = new FitAddon();
     terminal.loadAddon(fit);
-    terminal.loadAddon(new WebLinksAddon((_, uri) => openLink(uri)));
-    terminal.loadAddon(new Unicode11Addon());
-    terminal.unicode.activeVersion = "11";
+    const openWritten = (_: MouseEvent, uri: string) => {
+      const range = written;
+      const rows = range ? Array.from({ length: range.end.y - range.start.y + 1 }, (_, row) => range.start.y + row) : [];
+      const text = rows
+        .map((row) => shown(row, row === range?.start.y ? range.start.x : 1, row === range?.end.y ? range.end.x : terminal.cols))
+        .join("");
+      const address = safeLink(uri);
+      // Part of it may be concealed.
+      if (address === safeLink(text)) openLink(uri);
+      else if (address) setLink({ text, address });
+    };
+    terminal.loadAddon(
+      new WebLinksAddon(openWritten, {
+        hover: (_, __, range) => {
+          written = range;
+        },
+      }),
+    );
+    matchTmuxWidths(terminal);
     terminal.open(element);
 
     const encoder = new TextEncoder();
@@ -158,27 +182,32 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
       setControlOn(false);
       send(withControl(data));
     });
+    let pasted = { at: 0, length: 0 };
     const paste = (text: string) => {
       control.current = false;
       setControlOn(false);
-      if (encoder.encode(text).length > MAX_PASTE) {
+      const { length } = encoder.encode(text);
+      const recently = Date.now() - pasted.at < PASTE_WINDOW ? pasted.length : 0;
+      if (recently + length > MAX_PASTE) {
         setNotice(translateError("That is too much to paste at once. Copy the file to the machine instead."));
         return;
       }
+      pasted = { at: Date.now(), length: recently + length };
       terminal.paste(cleanPaste(text));
     };
     // For screen readers, xterm.js ignores text that no key brought, such as from dictation.
     let keyed = false;
-    const keyEvent = ({ type }: KeyboardEvent) => {
+    // One key may bring several, such as an accent that does not fit the letter after it.
+    const keyEvent = ({ type }: Event) => {
       keyed = type === "keydown";
     };
     const inputEvent = (event: Event) => {
       const { inputType, data } = event as InputEvent;
       if (terminal.options.screenReaderMode && !keyed && inputType === "insertText" && data) terminal.input(data);
-      keyed = false;
     };
     element.addEventListener("keydown", keyEvent, true);
     element.addEventListener("keyup", keyEvent, true);
+    element.addEventListener("focusout", keyEvent, true);
     element.addEventListener("input", inputEvent, true);
     // Before xterm.js, which would pass on whatever the clipboard holds.
     const pasteEvent = (event: ClipboardEvent) => {
@@ -198,6 +227,12 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
       return true;
     });
     terminal.attachCustomKeyEventHandler((event) => {
+      // xterm.js has no code for this one. Editors use it to undo or to comment.
+      if (event.ctrlKey && !event.altKey && !event.metaKey && event.key === "/") {
+        event.preventDefault();
+        if (event.type === "keydown") terminal.input("\x1f");
+        return false;
+      }
       // Ctrl+C has to reach the shell, so copying gets Shift, as in other terminals.
       if (event.ctrlKey && event.shiftKey && event.code === "KeyC" && terminal.hasSelection()) {
         event.preventDefault();
@@ -222,6 +257,11 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
       terminal.clearTextureAtlas();
     };
     document.fonts.addEventListener("loadingdone", remeasure);
+    // A page kept for the back button may return, with everything it knew.
+    const pageGone = ({ persisted }: PageTransitionEvent) => {
+      if (!persisted) attachment.leave();
+    };
+    addEventListener("pagehide", pageGone);
     handle.current = { terminal, attachment, send, paste, fit: refit };
     return () => {
       handle.current = null;
@@ -230,8 +270,11 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
       element.removeEventListener("paste", pasteEvent, true);
       element.removeEventListener("keydown", keyEvent, true);
       element.removeEventListener("keyup", keyEvent, true);
+      element.removeEventListener("focusout", keyEvent, true);
       element.removeEventListener("input", inputEvent, true);
       document.fonts.removeEventListener("loadingdone", remeasure);
+      removeEventListener("pagehide", pageGone);
+      attachment.leave();
       socket.close();
       attachment.dispose();
       terminal.dispose();

@@ -94,3 +94,22 @@ test("tells a hub without room from one that found this browser too slow", () =>
   latest().onclose?.({ code: 4008 });
   expect([full, lost]).toEqual([1, 2]);
 });
+
+test("typing on a silent connection asks whether it still works", () => {
+  latest().open();
+  const key = new Uint8Array([1]);
+  socket.sendBinary(key);
+  vi.advanceTimersByTime(6_000);
+  socket.sendBinary(key);
+  socket.sendBinary(key);
+  expect(latest().sent).toEqual([key, key, "ping", key]);
+  latest().onmessage?.({ data: "pong" });
+  vi.advanceTimersByTime(4_000);
+  socket.sendBinary(key);
+  vi.advanceTimersByTime(2_000);
+  expect(latest().sent).toHaveLength(5);
+  socket.sendBinary(key);
+  vi.advanceTimersByTime(8_000);
+  expect(FakeSocket.all).toHaveLength(2);
+  expect(lost).toBe(1);
+});

@@ -31,6 +31,7 @@ export type BrowserMessage =
   | { type: "close_session"; request_id: number; session: string }
   | { type: "attach"; request_id: number; session: string; size: TermSize; resume: Resume | null }
   | { type: "detach" }
+  | { type: "leave" }
   | { type: "resize"; size: TermSize }
   | { type: "ack"; offset: number }
   | { type: "set_visible"; visible: boolean };

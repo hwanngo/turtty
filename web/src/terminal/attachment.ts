@@ -24,6 +24,12 @@ export interface Screen {
 
 type Link = Pick<MachineSocket, "send" | "sendBinary" | "restart">;
 
+/** Sizes come from the machine; a huge one would only cost this browser memory. */
+const sane = ({ cols, rows }: TermSize): TermSize => ({
+  cols: Math.min(Math.max(cols, 2), 1000),
+  rows: Math.min(Math.max(rows, 2), 1000),
+});
+
 /**
  * Follows one session through reconnects. It counts every byte received, so after a break it can
  * ask the service to continue exactly where it stopped.
@@ -90,13 +96,13 @@ export class Attachment {
         this.acknowledged = message.offset;
         this.liveFrom = message.live_from;
         this.attached = true;
-        if (this.viewer) this.screen.resize(message.size);
+        if (this.viewer) this.screen.resize(sane(message.size));
         this.set({ kind: "live" });
         this.matchSize(message.size);
         if (!this.visible) this.link().send({ type: "set_visible", visible: false });
         break;
       case "resized":
-        if (this.viewer) this.screen.resize(message.size);
+        if (this.viewer) this.screen.resize(sane(message.size));
         break;
       case "detached":
         this.end({ kind: "detached" });
@@ -168,6 +174,11 @@ export class Attachment {
   reattach() {
     this.epoch = null;
     if (!this.attach()) this.link().restart();
+  }
+
+  /** Nobody comes back to this terminal, so its client need not wait for that. */
+  leave() {
+    if (this.attached) this.link().send({ type: "leave" });
   }
 
   dispose() {

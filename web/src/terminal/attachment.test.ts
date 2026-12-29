@@ -61,7 +61,7 @@ beforeEach(() => {
         if (slowReset) draws.push(done);
         else done();
       },
-      resize: () => undefined,
+      resize: (size) => (shown = size),
     },
     () => ({
       send: (m) => connected && sent.push(m) > 0,
@@ -176,6 +176,13 @@ test("reports a size that changed while attaching", () => {
   expect(sent.filter((m) => m.type === "resize")).toEqual([]);
   attachment.message(attached());
   expect(sent.filter((m) => m.type === "resize")).toEqual([{ type: "resize", size: shown }]);
+});
+
+test("a viewer follows the size of the session, within reason", () => {
+  attachment.message(online("viewer"));
+  attachment.message(attached());
+  attachment.message({ type: "resized", size: { cols: 65_535, rows: 0 } });
+  expect(shown).toEqual({ cols: 1000, rows: 2 });
 });
 
 test("says when nobody can see it, also after reconnecting", () => {

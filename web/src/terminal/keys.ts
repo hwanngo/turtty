@@ -18,27 +18,19 @@ export const isReport = (data: string) => data.length > 1 && data.startsWith("\x
 /** Without control characters: an escape sequence in copied text could end the paste and type a command. */
 export const cleanPaste = (text: string) => text.replace(/(?![\t\r\n])\p{Cc}/gu, "");
 
-/** Hubs close a connection with more than 1 MiB on its way to the machine, which would cut the paste in two. */
+/** Hubs close a connection with more than 1 MiB on its way to the machine, which would cut a paste in two. */
 export const MAX_PASTE = 512 * 1024;
+/** Milliseconds within which pastes count as one. */
+export const PASTE_WINDOW = 10_000;
 
 /**
- * The text of a link from column `start` to `end` of a line. Where it touches the edge, it goes on in
- * the neighbouring lines as far as there is no space, whoever broke the line.
+ * Whether a link's text tells where it leads. The first line of a wrapped address does, as long as it
+ * shows the whole host. Text of other lines proves nothing, since it need not be part of the link.
  */
-export function linkText(text: string, touches: { start: boolean; end: boolean }, near: (offset: number) => string | undefined) {
-  let whole = text;
-  const extend = (step: 1 | -1) => {
-    for (let offset = step; whole.length < 8192; offset += step) {
-      const line = near(offset);
-      const part = line && (step === 1 ? /^\S+/ : /\S+$/).exec(line)?.[0];
-      if (!part) return;
-      whole = step === 1 ? whole + part : part + whole;
-      if (part.length < line.length) return;
-    }
-  };
-  if (touches.start) extend(-1);
-  if (touches.end) extend(1);
-  return whole;
+export function tellsAddress(text: string, address: string, wraps: boolean): boolean {
+  const shown = safeLink(text);
+  if (shown === null || shown === address) return shown !== null;
+  return wraps && new URL(shown).origin === new URL(address).origin && address.startsWith(text);
 }
 
 /** Shows what would otherwise go unseen: control characters, line ends and marks that reorder text. */

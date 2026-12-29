@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { type BrowserContext, type Page, chromium, devices } from "@playwright/test";
@@ -493,6 +494,20 @@ test("asks before a link that hides its address, and opens others at once", asyn
   await dialog.getByRole("button", { name: "Open link" }).click();
   await expect(dialog).toHaveCount(0);
   expect((await opened()).at(-1)).toBe(real);
+
+  // Concealed text counts as hidden, in both kinds of link.
+  const hidden = "\\033[8mhttps://evil.example/?q=\\033[28m";
+  const both = "https://evil.example/?q=https://github.com/login";
+  await type(owner, `clear; printf '${link(both, `${hidden}https://github.com/login`)}${hidden}https://github.com/login\\nend\\n'`);
+  await expect(rows(owner).locator("> div").nth(2)).toHaveText(/^end\s*$/);
+  const before = (await opened()).length;
+  for (const line of [0, 1]) {
+    await click(line);
+    await expect(dialog.getByText(both)).toBeVisible();
+    await expect(dialog.locator("strong")).toHaveText(/^\s*https:\/\/github\.com\/login$/);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+  }
+  expect(await opened()).toHaveLength(before);
 });
 
 test("shows what a program wants to copy, and copies nothing else", async ({ owner, hub }) => {
@@ -552,7 +567,8 @@ test("says when too many terminals are open", async ({ owner, hub }) => {
   await extra.click();
   await expect(terminal(owner).getByText("Too many terminals are open.")).toBeVisible();
   await owner.evaluate(() => (window as unknown as { sockets: WebSocket[] }).sockets.forEach((socket) => socket.close()));
-  await terminal(owner).getByRole("button", { name: "Reconnect" }).click();
+  // It also tries by itself, and may be faster.
+  await terminal(owner).getByRole("button", { name: "Reconnect" }).click({ timeout: 2_000 }).catch(() => undefined);
   await expect(terminal(owner)).toHaveAttribute("data-state", "live");
 });
 
@@ -701,8 +717,76 @@ test("refuses a paste that would arrive cut off", async ({ owner }) => {
   await paste(512 * 1024 + 2);
   await expect(owner.getByText("That is too much to paste at once.")).toBeVisible();
   await owner.getByRole("button", { name: "Dismiss" }).click();
-  await type(owner, "echo still here");
+  // Several in a row would fill the same queue.
+  await type(owner, "stty -echo; cat > /dev/null");
+  await paste(300 * 1024);
+  await expect(owner.getByText("That is too much to paste at once.")).toBeHidden();
+  await paste(300 * 1024);
+  await expect(owner.getByText("That is too much to paste at once.")).toBeVisible();
+  await owner.getByRole("button", { name: "Dismiss" }).click();
+  await owner.keyboard.press("Control+KeyC");
+  await type(owner, "stty echo; echo still here");
   await expect(rows(owner)).toContainText("still here");
+});
+
+test("one key that brings two characters types each once, also for screen readers", async ({ owner }) => {
+  await owner.getByRole("button", { name: "Settings" }).click();
+  await owner.getByRole("group", { name: "Screen reader support" }).getByRole("radio", { name: "On" }).check({ force: true });
+  await newSession(owner, "accents");
+  const cdp = await owner.context().newCDPSession(owner);
+  const key = (event: object) => cdp.send("Input.dispatchKeyEvent", event as { type: "char" });
+  await owner.keyboard.type("echo ");
+  // An accent that does not fit the letter after it, as Windows sends it.
+  await key({ type: "rawKeyDown", key: "Dead", code: "Backquote", windowsVirtualKeyCode: 192 });
+  await key({ type: "keyUp", key: "Dead", code: "Backquote", windowsVirtualKeyCode: 192 });
+  await key({ type: "rawKeyDown", key: "x", code: "KeyX", windowsVirtualKeyCode: 88 });
+  await key({ type: "char", text: "~", key: "~", unmodifiedText: "~" });
+  await key({ type: "char", text: "x", key: "x", unmodifiedText: "x" });
+  await key({ type: "keyUp", key: "x", code: "KeyX", windowsVirtualKeyCode: 88 });
+  await owner.keyboard.press("Enter");
+  await expect(rows(owner).locator("> div").filter({ hasText: /^~x\s*$/ })).toHaveCount(1);
+});
+
+test("text after flags and new emoji stays in its column", async ({ owner, hub }) => {
+  await newSession(owner, "emoji");
+  writeFileSync(join(hub.dir, "emoji"), ["ab", "日", "🇻🇳", "👨‍👩‍👧", "👍🏽", "🥹"].map((text) => `${text}|\n`).join(""));
+  await type(owner, `clear; cat ${hub.dir}/emoji; echo done`);
+  await expect(rows(owner)).toContainText("done");
+  const columns = () =>
+    rows(owner).locator("> div").evaluateAll((lines) =>
+      lines.slice(0, 6).map((line) => {
+        const texts = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+        while (texts.nextNode()) {
+          const at = texts.currentNode.textContent?.indexOf("|") ?? -1;
+          if (at < 0) continue;
+          const range = document.createRange();
+          range.setStart(texts.currentNode, at);
+          return Math.round(range.getBoundingClientRect().left);
+        }
+        return -1;
+      }),
+    );
+  await expect.poll(async () => new Set(await columns()).size).toBe(1);
+  expect((await columns())[0]).toBeGreaterThan(0);
+});
+
+test("Ctrl+/ reaches the program", async ({ owner }) => {
+  await newSession(owner, "slash");
+  await type(owner, "stty raw -echo; head -c1 | od -An -tx1; stty sane");
+  await owner.waitForTimeout(500);
+  await owner.keyboard.press("Control+Slash");
+  await expect(rows(owner)).toContainText("1f");
+});
+
+test("a closed tab lets go of the session at once", async ({ owner, hub }) => {
+  await newSession(owner, "leaving");
+  const clients = () => hub.tmux("list-clients").split("\n").filter(Boolean).length;
+  expect(clients()).toBe(1);
+  await owner.reload();
+  await expect(terminal(owner)).toHaveAttribute("data-state", "live");
+  await expect.poll(clients).toBe(1);
+  await owner.close({ runBeforeUnload: true });
+  await expect.poll(clients).toBe(0);
 });
 
 test("a language that cannot be loaded leaves the other tab as it was", async ({ owner, hub }) => {
@@ -720,12 +804,15 @@ test("a language that cannot be loaded leaves the other tab as it was", async ({
 });
 
 test("the machine's page follows the connection, not only the list", async ({ owner, hub }) => {
+  const links = owner.getByRole("navigation").getByRole("link", { name: /^Online/ });
+  await expect(links).toHaveCount(1);
+  const own = (await links.getAttribute("href")) ?? "";
   await owner.getByRole("button", { name: "Add a machine" }).click();
   await owner.getByRole("button", { name: "Create a pairing code" }).click();
   const remote = hub.startAgent(await owner.locator("dialog code", { hasText: "turtty pair" }).innerText());
   await expect(owner.getByRole("status")).toContainText("is connected", { timeout: 8_000 });
   await owner.getByRole("button", { name: "Close", exact: true }).click();
-  await owner.getByRole("navigation").getByRole("link", { name: /^Online/ }).last().click();
+  await owner.getByRole("navigation").locator(`a[href^="#/m"]:not([href^="${own}"])`).first().click();
   await expect(owner.getByText("Last connected")).toBeVisible();
   await expect(owner.locator("main").getByRole("img", { name: "Online" })).toBeVisible();
   await owner.route("**/api/machines", (route) => route.abort());

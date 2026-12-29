@@ -6,6 +6,9 @@ const LONGEST_DELAY = 30_000;
 const STABLE = 60_000;
 const CONNECT_WITHIN = 10_000;
 const PONG_WITHIN = 3_000;
+/** Typing into silence this long asks whether the connection still works. */
+const QUIET = 5_000;
+const PONG_WHILE_TYPING = 8_000;
 
 export interface SocketEvents {
   message(message: ServiceMessage): void;
@@ -26,6 +29,7 @@ export class MachineSocket {
   private ceiling = FIRST_DELAY;
   private deadline: ReturnType<typeof setTimeout> | undefined;
   private unanswered = 0;
+  private heard = 0;
   private stopped = false;
   private readonly url: string;
   private readonly events: SocketEvents;
@@ -44,7 +48,10 @@ export class MachineSocket {
   }
 
   sendBinary(frame: Uint8Array<ArrayBuffer>): boolean {
-    return this.write(frame);
+    const sent = this.write(frame);
+    // Otherwise what is typed on a dead network would vanish for a minute.
+    if (sent && this.deadline === undefined && Date.now() - this.heard > QUIET) this.ask(PONG_WHILE_TYPING);
+    return sent;
   }
 
   /** Reconnects and lets the caller attach afresh. */
@@ -70,20 +77,31 @@ export class MachineSocket {
   /** Coming back online or to the foreground should not wait for a backoff timer. */
   private readonly hurry = (event: Event) => {
     if (document.visibilityState !== "visible" || this.stopped) return;
-    if (this.write("ping")) {
-      // A phone may have killed the connection silently while asleep.
-      clearTimeout(this.deadline);
-      this.deadline = setTimeout(() => this.restart(), PONG_WITHIN);
-    } else if (!this.socket || event.type === "online") {
+    // A phone may have killed the connection silently while asleep.
+    if (this.ask(PONG_WITHIN)) return;
+    if (!this.socket || event.type === "online") {
       this.ceiling = FIRST_DELAY;
       this.connect();
     }
   };
 
+  /** Starts over unless the hub answers in time. */
+  private ask(within: number): boolean {
+    if (!this.write("ping")) return false;
+    this.answered();
+    this.deadline = setTimeout(() => this.restart(), within);
+    return true;
+  }
+
+  private answered() {
+    clearTimeout(this.deadline);
+    this.deadline = undefined;
+  }
+
   private drop() {
     clearTimeout(this.timer);
     clearInterval(this.ping);
-    clearTimeout(this.deadline);
+    this.answered();
     const socket = this.socket;
     this.socket = null;
     if (socket) {
@@ -108,7 +126,8 @@ export class MachineSocket {
     }, CONNECT_WITHIN);
     socket.onopen = () => {
       opened = true;
-      clearTimeout(this.deadline);
+      this.answered();
+      this.heard = Date.now();
       this.ping = setInterval(() => {
         if (this.unanswered >= 2) {
           this.drop();
@@ -122,7 +141,8 @@ export class MachineSocket {
     socket.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) => {
       this.unanswered = 0;
       greeted = true;
-      clearTimeout(this.deadline);
+      this.answered();
+      this.heard = Date.now();
       if (typeof data !== "string") this.events.data(data);
       else if (data !== "pong") this.events.message(JSON.parse(data) as ServiceMessage);
     };
