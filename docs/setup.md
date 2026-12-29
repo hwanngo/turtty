@@ -43,7 +43,7 @@ The hub listens on `127.0.0.1:7681` and also offers this machine's own sessions.
 cat ~/.local/share/turtty/setup-link    # works once, for an hour
 ```
 
-After that hour, `turtty setup-code` prints a new code. The file is deleted once the account exists.
+After that hour, `turtty setup-code` prints a new code. The file is deleted once the account exists. If you tried turtty on `localhost` before, there is an account already and no file: `turtty setup-code` gives you a way in under the new address.
 
 ### Direct, with your own certificate
 
@@ -123,8 +123,17 @@ Upgrade the hub before the machines.
 
 An earlier hub refuses a database that a later one has changed ("written by a newer version of turtty"). The copy from before the change is `hub.sqlite.v<number>.backup`, next to the database.
 
-1. Take the earlier program from its [release](https://github.com/hwanngo/turtty/releases), or the image with that version as its tag.
-2. If the hub refuses the database, [restore](#restore) that copy.
+- **Direct hub or machine:** download the [release](https://github.com/hwanngo/turtty/releases) and put its `turtty` where the present one is. With Homebrew, first run `brew uninstall turtty`, then put it in a folder on your `PATH`. Then repeat `turtty service install ...` with your options, without any that the earlier version does not know. If the hub refuses the database, [restore](#restore) the copy.
+- **Container:** use the image with that version as its tag. If the hub refuses the database, put the copy in its place:
+
+  ```sh
+  docker stop turtty
+  docker run --rm -v turtty:/data alpine sh -c \
+      "cd /data && cp hub.sqlite.v<number>.backup hub.sqlite && rm -f hub.sqlite-wal hub.sqlite-shm"
+  docker start turtty
+  ```
+
+Version 0.1.0 does not connect a machine that runs a hub to its other hubs.
 
 ## Back up
 
@@ -136,6 +145,8 @@ An earlier hub refuses a database that a later one has changed ("written by a ne
   docker run --rm -v turtty:/data:ro -v "$PWD":/backup alpine sh -c "umask 077 && tar -C /data -czf /backup/turtty.tar.gz ."
   docker start turtty
   ```
+
+  On Linux the file belongs to root.
 - **Cloudflare:** nothing to do. D1 keeps a history of 7 days on the free plan and 30 days on the paid one.
 
 Keep a backup private. The database holds accounts, public keys and hashed secrets, but also what is needed to send notifications to your browsers: the hub's key for them and an address and secret per browser. It holds no terminal contents. A machine's own keys are in `~/.config/turtty`; without a backup of them, pair the machine again.
