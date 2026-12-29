@@ -176,7 +176,9 @@ impl<D: Db, L: Live> Hub<D, L> {
             return Err(ApiError::NotFound);
         }
         self.revoke_member(machine_id, user_id).await;
-        self.record(req.now, Some(user_id), Some(machine_id), "change_role", role).await;
+        // Listed under the person affected, so that they see it too.
+        let detail = format!("{role}, by {}", session.user_name);
+        self.record(req.now, Some(user_id), Some(machine_id), "change_role", &detail).await;
         Ok(Response::ok())
     }
 
@@ -204,7 +206,8 @@ impl<D: Db, L: Live> Hub<D, L> {
             return Err(ApiError::NotFound);
         }
         self.revoke_member(machine_id, user_id).await;
-        self.record(req.now, Some(user_id), Some(machine_id), "leave", "").await;
+        let detail = if user_id == session.user_id { "" } else { &format!("by {}", session.user_name) };
+        self.record(req.now, Some(user_id), Some(machine_id), "leave", detail).await;
         Ok(Response::ok())
     }
 
@@ -246,6 +249,10 @@ impl<D: Db, L: Live> Hub<D, L> {
         struct Machine {
             id: String,
         }
+        #[derive(Deserialize)]
+        struct Name {
+            name: String,
+        }
         Self::require_admin(session)?;
         session.require_verified(req.now)?;
         if id == session.user_id {
@@ -254,6 +261,9 @@ impl<D: Db, L: Live> Hub<D, L> {
         let owned: Vec<Machine> =
             all(&self.db, sql!("SELECT id FROM machines WHERE owner_id = ?1", id)).await?;
         let reachable = self.accessible_machines(id).await?;
+        // The log joins names from accounts, and this one is about to go.
+        let name: Option<Name> = one(&self.db, sql!("SELECT name FROM users WHERE id = ?1", id)).await?;
+        let name = name.ok_or(ApiError::NotFound)?.name;
         if self.db.execute(vec![sql!("DELETE FROM users WHERE id = ?1", id)]).await? != [true] {
             return Err(ApiError::NotFound);
         }
@@ -270,7 +280,7 @@ impl<D: Db, L: Live> Hub<D, L> {
         self.live
             .revoke(&Revocation { machine_ids, user_id: None, session_id: None, machine_too: true })
             .await;
-        self.record(req.now, Some(&session.user_id), None, "remove_user", id).await;
+        self.record(req.now, Some(&session.user_id), None, "remove_user", &name).await;
         Ok(Response::ok())
     }
 

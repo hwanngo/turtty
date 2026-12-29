@@ -358,3 +358,29 @@ async fn a_started_registration_does_not_reveal_its_code() {
     assert_eq!(client.call(Method::Post, "register/finish", finish).await.0, 400);
     client.register(&code).await.unwrap();
 }
+
+#[tokio::test]
+async fn the_log_names_who_changed_a_role_and_whose() {
+    let (mut client, _) = Client::owner().await;
+    client.add_machine().await;
+    client
+        .hub
+        .db
+        .execute(vec![
+            sql!("INSERT INTO users (id, name, created_at) VALUES ('g', 'Guest', 0)"),
+            sql!("INSERT INTO grants (machine_id, user_id, role, created_at) VALUES ('m', 'g', 'viewer', 0)"),
+        ])
+        .await
+        .unwrap();
+    let member = "machines/m/members/g";
+    assert_eq!(client.call(Method::Patch, member, json!({ "role": "operator" })).await.0, 200);
+    assert_eq!(client.call(Method::Delete, member, Value::Null).await.0, 200);
+    let entry = |entry: &Value| json!([entry["action"], entry["detail"], entry["user"]]);
+    let (_, log) = client.call(Method::Get, "audit", Value::Null).await;
+    assert_eq!(entry(&log[0]), json!(["leave", "by A", "Guest"]));
+    assert_eq!(entry(&log[1]), json!(["change_role", "operator, by A", "Guest"]));
+
+    assert_eq!(client.call(Method::Delete, "users/g", Value::Null).await.0, 200);
+    let (_, log) = client.call(Method::Get, "audit", Value::Null).await;
+    assert_eq!(entry(&log[0]), json!(["remove_user", "Guest", "A"]));
+}
