@@ -20,6 +20,7 @@ pub use codes::{CodeKind, new_setup_code};
 pub use db::{Db, DbError, Row, Statement, Value};
 pub use machines::MachineChallenge;
 pub use session::Grant;
+pub use util::display_name;
 pub use webpush::PushRequest;
 
 use protocol::Role;

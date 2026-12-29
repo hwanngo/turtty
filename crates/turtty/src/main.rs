@@ -531,14 +531,21 @@ fn parse_paired(body: &str) -> Result<Paired, Error> {
     })
 }
 
+/// A name that hubs accept. macOS allows an empty host name, and one of up to 255 characters.
+fn acceptable(name: Option<String>, otherwise: &str) -> String {
+    let visible = |c: &char| hub_core::display_name(&format!("a{c}a")).is_some();
+    let name: String = name.unwrap_or_default().trim().chars().filter(visible).take(64).collect();
+    hub_core::display_name(&name).unwrap_or_else(|| otherwise.into())
+}
+
 fn pair_request(key: &NewKey, code: &str, hub: &str) -> serde_json::Value {
     let hostname = nix::unistd::gethostname().ok().and_then(|name| name.into_string().ok());
     let user = nix::unistd::User::from_uid(nix::unistd::geteuid()).ok().flatten().map(|user| user.name);
     serde_json::json!({
         "code": code,
         "public_key": key.public_key(),
-        "hostname": hostname.unwrap_or_else(|| "machine".into()),
-        "os_user": user.unwrap_or_else(|| "unknown".into()),
+        "hostname": acceptable(hostname, "machine"),
+        "os_user": acceptable(user, "unknown"),
         "hub": hub,
     })
 }
@@ -647,6 +654,18 @@ mod tests {
         {
             assert!(normalize_hub(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn names_are_made_acceptable_to_hubs() {
+        let name = |name: &str| acceptable(Some(name.into()), "machine");
+        assert_eq!(name("studio.local"), "studio.local");
+        assert_eq!(name("a\u{202e}b\n"), "ab");
+        assert_eq!(name(&"x".repeat(255)), "x".repeat(64));
+        for empty in ["", "  ", "\u{200b}"] {
+            assert_eq!(name(empty), "machine");
+        }
+        assert_eq!(acceptable(None, "machine"), "machine");
     }
 
     #[test]

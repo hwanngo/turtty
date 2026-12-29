@@ -22,6 +22,7 @@ Fixed
 - Signing in with Safari on `http://localhost`. Browsers that are signed in there have to sign in once more
 - `turtty service install agent` no longer replaces a hub without `--replace`
 - `turtty pair` no longer uses up a code when the address is wrong; hub and machine both need this version
+- A machine with an empty or very long host name can be paired
 - A machine connects although its network's IPv6 leads nowhere
 - On Cloudflare, a browser that vanished no longer counts as watching, which held back notifications
 - `turtty agent` is no longer held to 256 open files on macOS, which limited the number of terminals
