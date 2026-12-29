@@ -21,7 +21,7 @@ use turtty::{
     config::Config,
     engine::{Engine, Limits},
     identity::{Identities, Identity, IdentityError, NewKey},
-    service::Service,
+    service::{self, Service},
     transport,
 };
 
@@ -268,6 +268,7 @@ async fn agent(identities: &Identities, config: Config) -> Result<(), Error> {
         return Err(NOT_PAIRED.into());
     }
     allow_many_connections();
+    tokio::spawn(service::limit_log());
     let mut tasks = JoinSet::new();
     let locks = connect_all(identities, paired, &config, &mut tasks)?;
     if locks.is_empty() {
@@ -325,6 +326,7 @@ fn allow_many_connections() {
 
 async fn serve(options: Serve, identities: &Identities, config: Config) -> Result<(), Error> {
     allow_many_connections();
+    tokio::spawn(service::limit_log());
     let tls = options.tls_cert.zip(options.tls_key).map(|(certificate, key)| Tls { certificate, key });
     let secure = tls.is_some();
     let database = database(options.data_dir)?;

@@ -2,8 +2,12 @@
 
 use std::{
     ffi::OsString,
+    fs::File,
     io,
-    os::unix::fs::PermissionsExt,
+    os::{
+        fd::AsFd,
+        unix::fs::{MetadataExt, PermissionsExt},
+    },
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
@@ -15,6 +19,8 @@ use thiserror::Error;
 pub const HUB_ONLY: &str = "--hub-only";
 const LABEL: &str = "dev.turtty";
 const UNIT: &str = "turtty.service";
+/// Log files on macOS are kept below this size. The one before is kept as well.
+const LOG_SIZE: u64 = 10 << 20;
 
 #[derive(Debug, Error)]
 pub enum ServiceError {
@@ -153,7 +159,7 @@ impl Service {
         };
         let mut environment = Vec::new();
         // Everything is found the same way as in the shell that installs.
-        for name in ["HOME", "PATH", "LANG", "TURTTY_LOG"] {
+        for name in ["HOME", "PATH", "LANG", "TURTTY_LOG", "TMUX_TMPDIR"] {
             if let Some(value) = std::env::var_os(name).or_else(|| default(name).map(Into::into)) {
                 environment.push((name, text(value)?));
             }
@@ -262,6 +268,34 @@ impl Service {
         std::fs::rename(&new, &program).map_err(at(&program))?;
         Ok(program)
     }
+}
+
+/// Keeps the log of the launchd service from growing without limit, as nothing else on macOS does.
+/// Does nothing if this process writes elsewhere.
+pub async fn limit_log() {
+    let Ok(service) = Service::new() else { return };
+    let mut hourly = tokio::time::interval(Duration::from_secs(3600));
+    while matches!(service.manager, Manager::Launchd) && writes_to(&service.log()) {
+        hourly.tick().await;
+        if let Err(error) = rotate(&service.log(), LOG_SIZE) {
+            tracing::warn!(%error, "could not shorten the log");
+        }
+    }
+}
+
+fn writes_to(log: &Path) -> bool {
+    let own = io::stderr().as_fd().try_clone_to_owned().and_then(|error| File::from(error).metadata());
+    matches!((own, log.metadata()), (Ok(a), Ok(b)) if (a.dev(), a.ino()) == (b.dev(), b.ino()))
+}
+
+/// Moves a log's contents rather than the file, which launchd keeps open. It appends, so the next
+/// line lands at the new end.
+fn rotate(log: &Path, limit: u64) -> io::Result<()> {
+    if log.metadata()?.len() > limit {
+        std::fs::copy(log, log.with_extension("old.log"))?;
+        File::options().write(true).open(log)?.set_len(0)?;
+    }
+    Ok(())
 }
 
 /// The name by which `program` is found, which stays the same when a package manager puts a link to
@@ -380,6 +414,7 @@ WantedBy=default.target
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
 
     fn job() -> Job {
         Job {
@@ -427,6 +462,20 @@ mod tests {
         describe(&["turtty", "serve", "--public-url", "https://a", HUB_ONLY]);
         assert!(service.require_no_hub().unwrap_err().to_string().contains("without --hub-only"));
         assert!(service.after_pairing().contains("without --hub-only"));
+    }
+
+    #[test]
+    fn a_log_that_is_open_for_appending_starts_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("turtty.log");
+        let mut open = File::options().create(true).append(true).open(&log).unwrap();
+        open.write_all(b"first\n").unwrap();
+        rotate(&log, 6).unwrap();
+        assert_eq!(std::fs::read(&log).unwrap(), b"first\n", "not too long yet");
+        rotate(&log, 5).unwrap();
+        open.write_all(b"second\n").unwrap();
+        assert_eq!(std::fs::read(&log).unwrap(), b"second\n");
+        assert_eq!(std::fs::read(dir.path().join("turtty.old.log")).unwrap(), b"first\n");
     }
 
     #[test]
