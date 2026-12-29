@@ -6,17 +6,22 @@ use std::{
     net::IpAddr,
     pin::Pin,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    task::{Context, Poll},
+    task::{Context, Poll, ready},
+    time::Duration,
 };
 
 use axum_server::accept::Accept;
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
     net::TcpStream,
+    time::{Sleep, sleep},
 };
 
 /// Every open terminal is a connection, and a household may share one address.
 const MAX_PER_CLIENT: usize = 256;
+
+/// How long a peer may take nothing of what is written to it. Until then, all of it is in memory.
+const STALLED: Duration = Duration::from_secs(30);
 
 /// How many connections each address has open.
 #[derive(Clone, Default)]
@@ -83,7 +88,7 @@ impl<A> Limited<A> {
 
 impl<A, S> Accept<TcpStream, S> for Limited<A>
 where
-    A: Accept<TcpStream, S>,
+    A: Accept<Patient<TcpStream>, S>,
     A::Future: Send + 'static,
 {
     type Stream = Counted<A::Stream>;
@@ -91,12 +96,76 @@ where
     type Future = Pin<Box<dyn Future<Output = io::Result<(Self::Stream, Self::Service)>> + Send>>;
 
     fn accept(&self, stream: TcpStream, service: S) -> Self::Future {
-        let entered = self.enter(&stream).map(|place| (place, self.inner.accept(stream, service)));
+        let entered = self
+            .enter(&stream)
+            .map(|place| (place, self.inner.accept(Patient::new(stream, STALLED), service)));
         Box::pin(async move {
             let (place, accepted) = entered?;
             let (stream, service) = accepted.await?;
             Ok((Counted { stream, greeting: Some(0), _place: place }, service))
         })
+    }
+}
+
+/// Gives up on a peer that has stopped reading, but not on a slow one: every byte the network takes
+/// starts the time again, and there is none while nothing is written. It is below TLS, whose own
+/// buffer would hide the progress.
+pub struct Patient<S> {
+    stream: S,
+    limit: Duration,
+    /// Runs while the network takes nothing.
+    stalled: Option<Pin<Box<Sleep>>>,
+}
+
+impl<S> Patient<S> {
+    fn new(stream: S, limit: Duration) -> Self {
+        Self { stream, limit, stalled: None }
+    }
+
+    fn watch<T>(&mut self, cx: &mut Context, written: Poll<io::Result<T>>) -> Poll<io::Result<T>> {
+        if written.is_ready() {
+            self.stalled = None;
+            return written;
+        }
+        let limit = self.limit;
+        ready!(self.stalled.get_or_insert_with(|| Box::pin(sleep(limit))).as_mut().poll(cx));
+        Poll::Ready(Err(io::Error::new(io::ErrorKind::TimedOut, "the peer has stopped reading")))
+    }
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Patient<S> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context, buf: &mut ReadBuf) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_read(cx, buf)
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Patient<S> {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context, buf: &[u8]) -> Poll<io::Result<usize>> {
+        let written = Pin::new(&mut self.stream).poll_write(cx, buf);
+        self.watch(cx, written)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context) -> Poll<io::Result<()>> {
+        let flushed = Pin::new(&mut self.stream).poll_flush(cx);
+        self.watch(cx, flushed)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context) -> Poll<io::Result<()>> {
+        let shut = Pin::new(&mut self.stream).poll_shutdown(cx);
+        self.watch(cx, shut)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context,
+        bufs: &[io::IoSlice],
+    ) -> Poll<io::Result<usize>> {
+        let written = Pin::new(&mut self.stream).poll_write_vectored(cx, bufs);
+        self.watch(cx, written)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.stream.is_write_vectored()
     }
 }
 
@@ -158,6 +227,29 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Counted<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
+
+    #[tokio::test(start_paused = true)]
+    async fn only_a_peer_that_reads_nothing_is_given_up() {
+        let (hub, mut peer) = duplex(10);
+        let mut hub = Patient::new(hub, STALLED);
+        hub.write_all(&[0; 10]).await.unwrap();
+        sleep(10 * STALLED).await;
+
+        // It needs far longer than the limit for all of it, but never as long for one byte.
+        let slow = async {
+            for _ in 0..50 {
+                sleep(STALLED - Duration::from_secs(1)).await;
+                peer.read_u8().await.unwrap();
+            }
+        };
+        let (written, ()) = tokio::join!(hub.write_all(&[0; 50]), slow);
+        written.unwrap();
+
+        let started = tokio::time::Instant::now();
+        let error = hub.write_all(&[0; 1]).await.unwrap_err();
+        assert_eq!((error.kind(), started.elapsed().as_secs()), (io::ErrorKind::TimedOut, STALLED.as_secs()));
+    }
 
     #[test]
     fn one_address_cannot_take_every_connection() {

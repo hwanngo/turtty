@@ -1,5 +1,6 @@
 use std::{
     net::SocketAddr,
+    pin::Pin,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -18,7 +19,10 @@ use axum::{
 use hub_core::{Grant, Hub, MachineChallenge, relay};
 use protocol::{Bell, HubMessage, PING, PONG, close};
 use rust_embed::RustEmbed;
-use tokio::sync::{mpsc, watch};
+use tokio::{
+    sync::{mpsc, watch},
+    time::Sleep,
+};
 use tower_http::compression::{
     CompressionLayer,
     predicate::{DefaultPredicate, NotForContentType, Predicate},
@@ -157,7 +161,7 @@ async fn asset(uri: Uri) -> Response {
         kind.push_str("; charset=utf-8");
     }
     let headers = [(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, cache.to_owned())];
-    (headers, Body::from(file.data.into_owned())).into_response()
+    (headers, Body::from(file.data)).into_response()
 }
 
 async fn browser_socket(
@@ -210,6 +214,21 @@ async fn closed(order: &mut watch::Receiver<Option<u16>>) -> u16 {
     code.unwrap_or(close::RESTART)
 }
 
+/// Returns whether the message was sent. A peer that stops reading must not hold the task beyond its
+/// close order.
+async fn write(
+    socket: &mut WebSocket,
+    message: Message,
+    close: &mut watch::Receiver<Option<u16>>,
+    silence: Pin<&mut Sleep>,
+) -> bool {
+    tokio::select! {
+        sent = socket.send(message) => sent.is_ok(),
+        _ = closed(close) => false,
+        () = silence => false,
+    }
+}
+
 /// Writes queued messages until the peer says something, goes silent or must be closed.
 /// Not cancel safe: a message being written would be lost.
 async fn next(socket: &mut WebSocket, outbox: &mut Outbox) -> Next {
@@ -225,7 +244,8 @@ async fn next(socket: &mut WebSocket, outbox: &mut Outbox) -> Next {
             received = socket.recv() => match received {
                 Some(Ok(Message::Text(text))) if text.as_str() == PING => {
                     silence.as_mut().reset(tokio::time::Instant::now() + SILENCE);
-                    if socket.send(Message::Text(PONG.into())).await.is_err() {
+                    let pong = Message::Text(PONG.into());
+                    if !write(socket, pong, &mut outbox.close, silence.as_mut()).await {
                         return Next::Ended;
                     }
                 }
@@ -235,12 +255,8 @@ async fn next(socket: &mut WebSocket, outbox: &mut Outbox) -> Next {
             },
             Some(queued) = outbox.messages.recv() => {
                 let (message, written) = queued.take();
-                let mut close = outbox.close.clone();
-                // A peer that stops reading must not hold this task beyond its close order.
-                tokio::select! {
-                    sent = socket.send(message) => if sent.is_err() { return Next::Ended },
-                    _ = closed(&mut close) => return Next::Ended,
-                    () = &mut silence => return Next::Ended,
+                if !write(socket, message, &mut outbox.close, silence.as_mut()).await {
+                    return Next::Ended;
                 }
                 written();
             }
