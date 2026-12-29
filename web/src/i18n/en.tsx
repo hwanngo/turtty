@@ -142,6 +142,7 @@ export const en = {
   terminalTheme: "Terminal theme",
   sameAsApp: "Same as the app",
   textSize: "Terminal text size",
+  screenReader: "Screen reader support",
   notifications: "Notifications",
   pushDetail: "Tell this device when a session rings the bell and you are not looking at it.",
   pushOn: (command: ReactNode) => (
@@ -243,6 +244,8 @@ export const en = {
   noCopying: "The browser did not allow copying.",
   noPasting: "The browser did not allow reading the clipboard.",
   terminalKeys: "Terminal keys",
+  terminalInput: "Terminal input",
+  tooMuchOutput: "Too much output to read out. Go through the lines to read it.",
   arrows: { up: "Up", down: "Down", left: "Left", right: "Right" },
   paste: "Paste",
   selectText: "Select text",

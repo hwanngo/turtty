@@ -16,9 +16,18 @@ export interface Prefs {
   locale: Locale | null;
   fontSize: number;
   sidebar: boolean;
+  /** Keeps the text of the terminal in front readable for screen readers. */
+  screenReader: boolean;
 }
 
-const standard: Prefs = { theme: "system", terminalTheme: "app", locale: null, fontSize: 14, sidebar: true };
+const standard: Prefs = {
+  theme: "system",
+  terminalTheme: "app",
+  locale: null,
+  fontSize: 14,
+  sidebar: true,
+  screenReader: false,
+};
 
 /** Storage may hold anything, also from another version. */
 export function validPrefs(stored: unknown): Prefs {
@@ -30,6 +39,7 @@ export function validPrefs(stored: unknown): Prefs {
     locale: LOCALES.find((locale) => locale === found.locale) ?? null,
     fontSize: FONT_SIZES.find((size) => size === found.fontSize) ?? standard.fontSize,
     sidebar: found.sidebar !== false,
+    screenReader: found.screenReader === true,
   };
 }
 

@@ -55,7 +55,7 @@ export function Settings({ user, version, onSignedOut }: { user: User; version: 
 function Appearance() {
   const t = useT();
   const locale = useLocale();
-  const { theme, terminalTheme, fontSize } = usePrefs();
+  const { theme, terminalTheme, fontSize, screenReader } = usePrefs();
   const { error, run } = useAction();
   return (
     <Section title={t.appearance} detail={t.appearanceDetail}>
@@ -99,6 +99,16 @@ function Appearance() {
           value={fontSize}
           options={FONT_SIZES.map((size) => ({ value: size, name: String(size) }))}
           onChange={(value) => setPrefs({ fontSize: value })}
+        />
+        <Choice
+          compact
+          label={t.screenReader}
+          value={screenReader ? 1 : 0}
+          options={[
+            { value: 1, name: t.on },
+            { value: 0, name: t.off },
+          ]}
+          onChange={(value) => setPrefs({ screenReader: value === 1 })}
         />
       </div>
       <Problem>{error}</Problem>

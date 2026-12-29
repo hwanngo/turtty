@@ -134,6 +134,7 @@ export const es: Dictionary = {
   terminalTheme: "Tema del terminal",
   sameAsApp: "Como la aplicación",
   textSize: "Tamaño del texto del terminal",
+  screenReader: "Compatibilidad con lectores de pantalla",
   notifications: "Notificaciones",
   pushDetail: "Avisa en este dispositivo cuando suene la campana de una sesión que no estés mirando.",
   pushOn: (command) => (
@@ -237,6 +238,8 @@ export const es: Dictionary = {
   noCopying: "El navegador no permitió copiar.",
   noPasting: "El navegador no permitió leer el portapapeles.",
   terminalKeys: "Teclas del terminal",
+  terminalInput: "Entrada del terminal",
+  tooMuchOutput: "Hay demasiada salida para leerla en voz alta. Recorre las líneas para leerla.",
   arrows: { up: "Arriba", down: "Abajo", left: "Izquierda", right: "Derecha" },
   paste: "Pegar",
   selectText: "Seleccionar texto",

@@ -133,6 +133,7 @@ export const vi: Dictionary = {
   terminalTheme: "Chủ đề terminal",
   sameAsApp: "Theo ứng dụng",
   textSize: "Cỡ chữ terminal",
+  screenReader: "Hỗ trợ trình đọc màn hình",
   notifications: "Thông báo",
   pushDetail: "Báo cho thiết bị này khi một phiên có chuông mà bạn không đang xem phiên đó.",
   pushOn: (command) => (
@@ -231,6 +232,8 @@ export const vi: Dictionary = {
   noCopying: "Trình duyệt không cho phép chép.",
   noPasting: "Trình duyệt không cho phép đọc bộ nhớ tạm.",
   terminalKeys: "Phím terminal",
+  terminalInput: "Ô nhập của terminal",
+  tooMuchOutput: "Có quá nhiều nội dung để đọc thành tiếng. Hãy chuyển qua từng dòng để đọc.",
   arrows: { up: "Lên", down: "Xuống", left: "Trái", right: "Phải" },
   paste: "Dán",
   selectText: "Chọn chữ",

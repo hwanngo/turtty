@@ -320,9 +320,10 @@ test("asks for notifications, shows them and opens their session", async ({ owne
   await expect(owner.getByRole("button", { name: "Turn on" })).toBeVisible();
 
   await owner.getByRole("navigation").getByRole("link", { name: /^Online/ }).click();
-  await owner.getByRole("radio", { name: "Off", exact: true }).check({ force: true });
+  const off = owner.getByRole("group", { name: "When a session here rings the bell" }).getByRole("radio", { name: "Off" });
+  await off.check({ force: true });
   await owner.reload();
-  await expect(owner.getByRole("radio", { name: "Off", exact: true })).toBeChecked();
+  await expect(off).toBeChecked();
 });
 
 test("draws on the graphics card, and as text when that fails", async ({ hub }) => {
@@ -566,6 +567,28 @@ test("several tabs keep each other's settings", async ({ owner, hub }) => {
   await other.getByLabel("Language").selectOption("日本語");
   await expect(owner.getByRole("button", { name: "サイドバーを表示" })).toBeVisible();
   expect(await owner.evaluate(() => document.documentElement.lang)).toBe("ja-JP");
+});
+
+test("reads terminals to screen readers when asked to, also with a graphics card", async ({ hub }) => {
+  const browser = await chromium.launch({ args: [] });
+  const page = await withPasskeys(await browser.newContext());
+  await becomeOwner(page, hub);
+  await newSession(page, "aloud");
+  await expect(terminal(page).locator(".xterm-screen > canvas:not([class])")).toBeVisible();
+  await expect(page.locator(".xterm-accessibility")).toHaveCount(0);
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("group", { name: "Screen reader support" }).getByRole("radio", { name: "On" }).check({ force: true });
+  await page.locator("main li").getByRole("link", { name: "aloud" }).click();
+  await type(page, "echo spo''ken");
+  await expect(terminal(page).getByRole("listitem").filter({ hasText: /^spoken$/ })).toHaveCount(1);
+  await expect(terminal(page).locator("[aria-live=assertive]")).toContainText("spoken");
+  await newSession(page, "second");
+  await expect(page.locator(".xterm-accessibility")).toHaveCount(1);
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByLabel("Language").selectOption("Tiếng Việt");
+  await page.locator("main li").getByRole("link", { name: "aloud" }).click();
+  await expect(page.getByRole("textbox", { name: "Ô nhập của terminal" })).toHaveCount(1);
+  await browser.close();
 });
 
 /** Leaves the browser signed in as a guest, with the owner's passkey still on the device. */

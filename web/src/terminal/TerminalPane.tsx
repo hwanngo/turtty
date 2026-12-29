@@ -75,7 +75,7 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
   const [controlOn, setControlOn] = useState(false);
   const [screenText, setScreenText] = useState<string | null>(null);
   const [touchHint, setTouchHint] = useState<"unseen" | "shown" | "seen">("unseen");
-  const { fontSize } = usePrefs();
+  const { fontSize, screenReader } = usePrefs();
   const locale = useLocale();
   const t = useT();
 
@@ -220,6 +220,16 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
   useEffect(() => {
     if (handle.current) handle.current.terminal.options.theme = theme;
   }, [theme, machine, session, refused]);
+
+  // Only for the terminal in front, since the others have nothing to read out.
+  useEffect(() => {
+    if (handle.current) handle.current.terminal.options.screenReaderMode = screenReader && active;
+  }, [screenReader, active, machine, session, refused]);
+
+  useEffect(() => {
+    Terminal.strings.tooMuchOutput = t.tooMuchOutput;
+    handle.current?.terminal.textarea?.setAttribute("aria-label", t.terminalInput);
+  }, [t, machine, session, refused]);
 
   // The graphics card draws without the seams between cells that HTML has on many phones. Browsers
   // allow only a few such canvases, so hidden terminals go without, as do browsers that refuse one.
