@@ -207,7 +207,7 @@ People's passkeys stay in their password managers, where they can delete them.
 | --- | --- |
 | "Passkey" button fails at once | The page is not at the exact address given as `--public-url` or `PUBLIC_URL` |
 | Machine stays offline | Look at the service's log. `the hub does not know it` means it was removed there: `turtty unpair <hub>`, then pair again |
-| `another turtty process is already serving` | The service is already running. `turtty agent` skips such a hub and serves the others |
+| `another turtty process is already serving` | The service is already running. `turtty agent` serves the others, and that hub as soon as it is free |
 | Session list is empty | The service runs as another user, or your tmux uses a custom socket: see [other tmux servers](compatibility.md#other-tmux-servers) |
 
 Set `TURTTY_LOG=debug` for more detail; for the service, repeat `turtty service install ...` with it set.

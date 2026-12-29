@@ -12,7 +12,7 @@ Security
 
 New
 
-- A machine that runs a hub also serves the other hubs it is paired with, and `turtty agent` skips a hub that is already served
+- A machine that runs a hub also serves the other hubs it is paired with, and one that another process still serves is taken over when it becomes free
 - Support for screen readers, in Settings
 - `--client-address-header` gives everyone behind a proxy limits of their own
 - Activity shows who changed or removed a role
@@ -30,6 +30,11 @@ Fixed
 - A detached terminal stays detached, and the page says when too many are open
 - Ctrl on phones works with the arrows and is not lost when the terminal is touched
 - Settings no longer get lost with several tabs, and tabs of ended sessions keep their names
+- After a dialog or a question of the terminal, typing goes to the terminal again
+- A paste of more than 512 KiB is refused instead of arriving cut off
+- An invitation can be tried again when the connection failed, instead of being called invalid
+- A refused removal of a passkey no longer voids invitations and codes
+- The limits on sign-ins and codes recover after the hub's clock was wrong
 - The log on macOS no longer grows without limit
 - `turtty service install` passes on `TMUX_TMPDIR`
 
