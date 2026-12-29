@@ -103,6 +103,11 @@ impl<D: Db, L: Live> Hub<D, L> {
         Ok((changed == [true]).then_some(code))
     }
 
+    /// Whether anyone has registered yet.
+    pub async fn has_owner(&self) -> Result<bool, DbError> {
+        Ok(!self.db.query(sql!("SELECT id FROM users LIMIT 1")).await?.is_empty())
+    }
+
     pub async fn has_machine(&self, machine_id: &str) -> Result<bool, crate::DbError> {
         let rows = self.db.query(sql!("SELECT id FROM machines WHERE id = ?1", machine_id)).await?;
         Ok(!rows.is_empty())

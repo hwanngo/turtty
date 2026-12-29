@@ -93,8 +93,7 @@ impl Server {
 
     /// A one-time code for the first owner, or `None` if there already is one.
     pub async fn first_setup_code(&self) -> Result<Option<String>, ServeError> {
-        let users = self.hub.db.query(hub_core::sql!("SELECT id FROM users LIMIT 1")).await?;
-        if !users.is_empty() {
+        if self.hub.has_owner().await? {
             return Ok(None);
         }
         let (code, statement) = hub_core::new_setup_code(now());

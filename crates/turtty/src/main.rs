@@ -4,12 +4,13 @@ use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     path::{Path, PathBuf},
     process::ExitCode,
+    sync::Arc,
     time::{Duration, SystemTime},
 };
 
 use clap::{Args, Parser, Subcommand};
-use hub_core::{Db, Method, Request};
-use hub_native::{Server, Sqlite, Tls};
+use hub_core::{Db, Hub, Method, Request};
+use hub_native::{Rooms, Server, Sqlite, Tls};
 use serde::Deserialize;
 use tokio::{
     signal::unix::{SignalKind, signal},
@@ -209,7 +210,8 @@ fn install(service: &Service, config_dir: Option<PathBuf>, run: Background) -> R
     let program = service.install(arguments)?;
     println!("Running {}, now and at every login. Log: {}", program.display(), service.log_hint());
     if let Some((before, link)) = setup_link
-        && modified(&link) != before
+        && let Some(after) = modified(&link)
+        && Some(after) != before
     {
         println!("To create the owner account, open the link in {}", link.display());
     }
@@ -342,6 +344,7 @@ async fn serve(options: Serve, identities: &Identities, config: Config) -> Resul
         announce_setup(&origin, &code, &setup_link);
     }
     let mut tasks = JoinSet::new();
+    tasks.spawn(forget_setup_link(hub.clone(), setup_link));
     let mut _locks = Vec::new();
     if !options.hub_only {
         // Certificates name the public host, so only plain HTTP can take the shortcut.
@@ -383,6 +386,16 @@ fn is_other(hub: &str, origin: &str, port: u16) -> bool {
     hub != origin
 }
 
+/// Deletes the link for creating the owner account once that exists.
+async fn forget_setup_link(hub: Arc<Hub<Sqlite, Rooms>>, file: PathBuf) {
+    while !matches!(hub.has_owner().await, Ok(true)) {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+    if std::fs::remove_file(&file).is_ok() {
+        tracing::info!(file = %file.display(), "deleted the used link for creating the owner account");
+    }
+}
+
 /// Where this process reaches a server it has bound to `address`.
 fn local_url(mut address: SocketAddr) -> String {
     match address.ip() {
@@ -394,10 +407,7 @@ fn local_url(mut address: SocketAddr) -> String {
 }
 
 /// Pairs the hub's own machine, once somebody owns the hub.
-async fn local_identity(
-    hub: &hub_core::Hub<Sqlite, hub_native::Rooms>,
-    identities: &Identities,
-) -> Result<Identity, Error> {
+async fn local_identity(hub: &Hub<Sqlite, Rooms>, identities: &Identities) -> Result<Identity, Error> {
     if let Some(identity) = identities.get(hub.origin())? {
         return Ok(identity);
     }

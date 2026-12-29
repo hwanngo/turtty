@@ -102,6 +102,11 @@ async fn a_machine_serves_every_hub_it_is_paired_with() {
     let mut browser = Browser::new(&own);
     browser.register(setup.trim().rsplit('/').next().unwrap(), "Owner", Fault::None).await.unwrap();
     until_online(&browser, true).await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while link.exists() {
+        assert!(Instant::now() < deadline, "the used setup link is still there");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 
     // Everything is served already.
     let idle = turtty(&home, &["agent"]).output().unwrap();
