@@ -13,6 +13,7 @@ const DAY: i64 = 24 * HOUR;
 
 struct Client {
     hub: Hub<Sqlite, Rooms>,
+    origin: &'static str,
     cookies: Vec<(String, String)>,
     now: i64,
     _dir: tempfile::TempDir,
@@ -20,10 +21,14 @@ struct Client {
 
 impl Client {
     fn new() -> Self {
+        Self::at(ORIGIN)
+    }
+
+    fn at(origin: &'static str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let db = Sqlite::open(&dir.path().join("hub.sqlite")).unwrap();
-        let hub = Hub::new(db, Rooms::default(), ORIGIN).unwrap();
-        Self { hub, cookies: Vec::new(), now: START, _dir: dir }
+        let hub = Hub::new(db, Rooms::default(), origin).unwrap();
+        Self { hub, origin, cookies: Vec::new(), now: START, _dir: dir }
     }
 
     async fn owner() -> (Self, Passkey) {
@@ -58,7 +63,7 @@ impl Client {
         let request = Request {
             method,
             path: format!("/api/{path}"),
-            origin: Some(ORIGIN.into()),
+            origin: Some(self.origin.into()),
             cookie: Some(cookie.join("; ")),
             body: body.to_string().into_bytes(),
             client: "test".into(),
@@ -79,7 +84,7 @@ impl Client {
         if status != 200 {
             return Err(status);
         }
-        let (passkey, credential) = Passkey::create(&options, ORIGIN, Fault::None);
+        let (passkey, credential) = Passkey::create(&options, self.origin, Fault::None);
         let body = json!({ "credential": credential, "passkey_name": "key" });
         match self.call(Method::Post, "register/finish", body).await.0 {
             200 => Ok(passkey),
@@ -90,7 +95,11 @@ impl Client {
     async fn login_after(&mut self, passkey: &Passkey, delay: i64) -> u16 {
         let (_, options) = self.call(Method::Post, "login/start", json!({})).await;
         self.now += delay;
-        self.call(Method::Post, "login/finish", passkey.get(&options, ORIGIN, Fault::None)).await.0
+        self.call(Method::Post, "login/finish", passkey.get(&options, self.origin, Fault::None)).await.0
+    }
+
+    fn cookie_names(&self) -> Vec<&str> {
+        self.cookies.iter().map(|(name, _)| name.as_str()).collect()
     }
 
     async fn status(&mut self) -> u16 {
@@ -281,4 +290,19 @@ async fn asking_for_sign_in_challenges_is_limited() {
     assert_eq!(rows[0]["n"], json!(60));
     client.now += MINUTE;
     assert_eq!(client.login_after(&passkey, 1).await, 200);
+}
+
+/// Safari refuses the `__Host-` prefix on http://localhost.
+#[tokio::test]
+async fn cookies_have_the_strictest_name_the_address_allows() {
+    for (origin, names) in [
+        ("https://hub.example", ["__Host-ceremony", "__Host-session"]),
+        (ORIGIN, ["turtty-ceremony", "turtty-session"]),
+    ] {
+        let mut client = Client::at(origin);
+        let code = client.setup_code().await;
+        client.register(&code).await.unwrap();
+        assert_eq!(client.cookie_names(), names);
+        assert_eq!(client.status().await, 200);
+    }
 }

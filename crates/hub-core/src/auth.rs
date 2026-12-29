@@ -12,12 +12,11 @@ use crate::{
     codes::{Code, void_access_codes},
     db::{all, one},
     role_name,
-    session::{Session, cookie},
+    session::{Cookie, Session},
     sql,
     util::{display_name, encode, hash, token},
 };
 
-const COOKIE: &str = "__Host-ceremony";
 const LIFETIME: i64 = 5 * 60;
 
 /// What a registration will do once the browser returns a passkey.
@@ -232,7 +231,7 @@ impl<D: Db, L: Live> Hub<D, L> {
     }
 
     async fn signed_in(&self, req: &Request, user_id: &str, passkey_id: &str) -> ApiResult {
-        let mut response = Response::ok().with_cookie(cookie(COOKIE, "", 0));
+        let mut response = Response::ok().with_cookie(self.set_cookie(Cookie::Ceremony, "", 0));
         response.set_cookies.extend(self.sign_in(req, user_id, passkey_id).await?);
         Ok(response)
     }
@@ -266,7 +265,7 @@ impl<D: Db, L: Live> Hub<D, L> {
                 ),
             ])
             .await?;
-        Ok(cookie(COOKIE, &secret, LIFETIME))
+        Ok(self.set_cookie(Cookie::Ceremony, &secret, LIFETIME))
     }
 
     /// Takes the ceremony out of the database, so each challenge is answered at most once.
@@ -280,7 +279,7 @@ impl<D: Db, L: Live> Hub<D, L> {
             state: String,
         }
         let expired = || ApiError::Invalid("that took too long; try again".into());
-        let secret = req.cookie(COOKIE).ok_or_else(expired)?;
+        let secret = req.cookie(self.cookie_name(Cookie::Ceremony)).ok_or_else(expired)?;
         let row: Option<State> = one(
             &self.db,
             sql!(

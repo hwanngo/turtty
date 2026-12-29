@@ -92,7 +92,7 @@ impl World {
             method,
             path: format!("/api/{path}"),
             origin: Some(ORIGIN.into()),
-            cookie: Some(format!("__Host-session={user}")),
+            cookie: Some(format!("turtty-session={user}")),
             body: body.to_string().into_bytes(),
             client: "test".into(),
             now,

@@ -11,7 +11,6 @@ use crate::{
     util::{hash, token},
 };
 
-const COOKIE: &str = "__Host-session";
 const IDLE: i64 = 12 * 3600;
 const ABSOLUTE: i64 = 7 * 24 * 3600;
 /// How recent a passkey check must be for a sensitive change.
@@ -61,13 +60,32 @@ impl Grant {
     }
 }
 
-pub(crate) fn cookie(name: &str, value: &str, max_age: i64) -> String {
-    format!("{name}={value}; Path=/; Max-Age={max_age}; Secure; HttpOnly; SameSite=Strict")
+/// The cookies a browser holds for this hub.
+#[derive(Clone, Copy)]
+pub(crate) enum Cookie {
+    Session,
+    Ceremony,
 }
 
 impl<D: Db, L: Live> Hub<D, L> {
+    pub(crate) fn cookie_name(&self, cookie: Cookie) -> &'static str {
+        // Safari refuses the prefix over plain HTTP, which only localhost uses. Everything there
+        // shares its cookies, so the names say whose they are.
+        match (cookie, self.origin().starts_with("https://")) {
+            (Cookie::Session, true) => "__Host-session",
+            (Cookie::Ceremony, true) => "__Host-ceremony",
+            (Cookie::Session, false) => "turtty-session",
+            (Cookie::Ceremony, false) => "turtty-ceremony",
+        }
+    }
+
+    pub(crate) fn set_cookie(&self, cookie: Cookie, value: &str, max_age: i64) -> String {
+        let name = self.cookie_name(cookie);
+        format!("{name}={value}; Path=/; Max-Age={max_age}; Secure; HttpOnly; SameSite=Strict")
+    }
+
     pub(crate) async fn session(&self, req: &Request) -> Result<Session, ApiError> {
-        let secret = req.cookie(COOKIE).ok_or(ApiError::Unauthenticated)?;
+        let secret = req.cookie(self.cookie_name(Cookie::Session)).ok_or(ApiError::Unauthenticated)?;
         let session = self.session_by_id(&hash(secret), req.now).await?.ok_or(ApiError::Unauthenticated)?;
         if req.now - session.last_seen_at >= TOUCH_EVERY {
             self.touch(&session.id, req.now).await?;
@@ -137,7 +155,7 @@ impl<D: Db, L: Live> Hub<D, L> {
                 ),
             ])
             .await?;
-        Ok(Some(cookie(COOKIE, &secret, ABSOLUTE)))
+        Ok(Some(self.set_cookie(Cookie::Session, &secret, ABSOLUTE)))
     }
 
     /// Deletes one session, or all of a user's sessions along with the codes they created to let
@@ -190,7 +208,7 @@ impl<D: Db, L: Live> Hub<D, L> {
         let only = (!everywhere).then_some(session.id.as_str());
         self.end_sessions(&session.user_id, only, req.now).await?;
         self.record(req.now, Some(&session.user_id), None, "sign_out", "").await;
-        Ok(Response::ok().with_cookie(cookie(COOKIE, "", 0)))
+        Ok(Response::ok().with_cookie(self.set_cookie(Cookie::Session, "", 0)))
     }
 
     /// Whether anyone has registered yet, and who is signed in.

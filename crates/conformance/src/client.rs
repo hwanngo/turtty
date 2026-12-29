@@ -86,7 +86,9 @@ impl Browser {
     pub async fn submit(&mut self, path: &str, body: Value) -> (u16, Value) {
         let (status, body, cookies) = self.call(Method::POST, path, Some(body)).await;
         for cookie in cookies {
-            assert!(cookie.starts_with("__Host-"), "{cookie}");
+            // Safari refuses the prefix over plain HTTP.
+            let prefix = if self.base.starts_with("https://") { "__Host-" } else { "turtty-" };
+            assert!(cookie.starts_with(prefix), "{cookie}");
             for attribute in ["; Path=/", "; Secure", "; HttpOnly", "; SameSite=Strict"] {
                 assert!(cookie.contains(attribute), "{cookie} lacks {attribute}");
             }
