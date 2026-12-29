@@ -13,7 +13,8 @@ A small service on each Linux or macOS machine connects out to a hub you run you
 - **No open ports.** Machines only make outbound connections, so they work behind NAT and firewalls.
 - **Survives bad networks.** Output is numbered byte by byte. After a short interruption the terminal continues exactly where it stopped.
 - **Your sessions stay tmux sessions.** Attach from a local terminal at the same time. Closing the browser, or stopping the service, leaves them running.
-- **Notifications.** A phone or laptop tells you when a session rings the bell, for example because a long command is done.
+- **Notifications.** A phone or laptop tells you when a session rings the bell, or what `turtty notify "Build is ready"` says.
+- **Made for coding agents too.** Paste a screenshot or drop a file, and its path on the machine is typed at the prompt. Search what has scrolled away, and keep the commands you use most one press away.
 - **Sharing.** Invite someone to one machine, to watch or to take control. Withdraw it and they are disconnected at once.
 - **Any device.** Phones, tablets and desktops, by touch or keyboard, in English, Spanish, Brazilian Portuguese, Vietnamese, Simplified Chinese and Japanese.
 - **Self-hosted.** Run the hub in your own Cloudflare account, or as a single binary on a private network such as Tailscale or ZeroTier.

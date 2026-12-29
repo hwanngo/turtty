@@ -35,15 +35,18 @@ To limit what a hub can ever do on a machine, set [`max_role = "viewer"`](compat
 - Removing someone closes their connections immediately. In addition, each open connection is checked against the database about every minute while the machine is online.
 - One person can have 32 connections to a machine, of 100 in total. If they send faster than the machine reads, their own connection is closed, not the machine's.
 - Requests that change something must come from the hub's own page.
+- Only operators can send files, read scrollback, switch windows and rename sessions. They could do all of it by typing. A file is stored in a folder and under a name that the machine chooses, never replaces another and is never run; `[uploads] enabled = false` turns this off.
+- Saved commands are visible to their owner only, but the hub can read and change them, as it can everything that is typed.
 
 ## Notifications
 
-They pass through the push service of the browser's maker: Apple, Google, Microsoft or Mozilla. The contents, which are the names of the session and the machine, are encrypted for the browser, so the service cannot read them. It does learn that your hub sent something to your device, and when.
+They pass through the push service of the browser's maker: Apple, Google, Microsoft or Mozilla. The contents, which are the names of the session and the machine and the words given to `turtty notify`, are encrypted for the browser, so the service cannot read them. It does learn that your hub sent something to your device, and when.
 
 - The hub sends only to those four, whatever address a browser gives it.
 - Whether you may still see the machine is checked again for every notification.
 - A device keeps getting them after its sign-in has expired, since they are most useful then. Signing out, signing out everywhere, and removing the passkey it signed in with all end them.
-- A machine decides what its sessions are called, so it can put any text into a notification. The line below it is the name you gave the machine.
+- A machine decides what its sessions are called and what `turtty notify` says, so it can put any text into a notification. The title always ends with the name you gave the machine.
+- Any program that can use your tmux can call `turtty notify`, as it could ring the bell.
 - A lost phone can show names on its lock screen until you do one of these.
 
 ## Strangers
@@ -59,7 +62,7 @@ On Cloudflare, the first three are up to its network.
 
 ## Backups of the hub
 
-A copy of the database lets nobody sign in or reach a terminal: codes and sessions are stored as hashes, and passkeys and machine keys as their public halves. It does show names, machines and activity, and it holds the keys for notifications, so whoever has it can send notifications to your devices. Keep it private.
+A copy of the database lets nobody sign in or reach a terminal: codes and sessions are stored as hashes, and passkeys and machine keys as their public halves. It does show names, machines, activity and saved commands, and it holds the keys for notifications, so whoever has it can send notifications to your devices. Keep it private.
 
 ## The page
 

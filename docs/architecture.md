@@ -32,9 +32,19 @@ Input has no acknowledgements. If more than 1 MiB waits for a program that is no
 
 While old output is replayed, the terminal emulator may answer old queries. Those answers are dropped, or they would arrive as typed text.
 
+## Files and scrollback
+
+These use the connection that lists a machine's sessions, not that of a terminal, so a large file does not hold up typing. A machine says in its session list whether it takes files and how large; the web app offers nothing that a machine from before 0.2 would not understand.
+
+A file is announced with its name and size, then sent in frames that carry their offset. The browser sends at most 256 KiB beyond what the machine has confirmed as stored. If the connection ends before the file is complete, what arrived is deleted, and nothing is resumed.
+
+Scrollback is read once from tmux and handed out from its end in pages of 64 KiB. The machine keeps what it has not handed out yet, so that the pages fit together although the program goes on writing.
+
 ## Notifications
 
-The service looks for bells: every 5 seconds it asks tmux which windows have rung, and it scans the output of terminals that nobody can see. It reports a bell to the hub with the people who have the session on screen. The hub picks everyone else who may see the machine and wants to know, encrypts a message for each of their browsers (RFC 8291), and sends it to the browser's push service with its own key (RFC 8292). Nothing is queued or retried: the push service keeps a message for up to 4 hours, and a newer one for the same session replaces it. The browser wakes `web/public/sw.js`, which shows the notification. That worker does nothing else and caches nothing.
+`turtty notify` leaves its words in an option of the tmux session. It needs no way to talk to the service, and works for whoever can use that tmux server.
+
+The service looks for these and for bells: every 5 seconds it asks tmux which windows have rung, and it scans the output of terminals that nobody can see. It reports a bell to the hub with the people who have the session on screen. The hub picks everyone else who may see the machine and wants to know, encrypts a message for each of their browsers (RFC 8291), and sends it to the browser's push service with its own key (RFC 8292). Nothing is queued or retried: the push service keeps a message for up to 4 hours, and a newer one for the same session replaces it. The browser wakes `web/public/sw.js`, which shows the notification. That worker does nothing else and caches nothing.
 
 ## Reconnecting
 

@@ -13,6 +13,12 @@ max_role = "operator"
 program = "tmux"          # name or full path
 # socket_name = "work"    # as in `tmux -L work`
 
+# Files sent from the web app. Operators only.
+[uploads]
+enabled = true
+max_size_mb = 20                    # 1 to 1000
+directory = "~/.cache/turtty/uploads"
+
 # The choices in New session. Listing any replaces the default Shell.
 [[presets]]
 name = "Shell"            # no command: your login shell
@@ -45,7 +51,19 @@ Version 3.2 or later. Existing sessions appear in the web app, and new ones are 
 - **Text size**, theme and language are in the settings and kept per browser. Everything, terminals included, uses the colours of [Catppuccin](https://catppuccin.com): Latte when light, Mocha when dark. Terminals follow the app unless they are given a theme of their own. Text that would be hard to read on its background is made lighter or darker.
 - **Screen readers:** turn on *Screen reader support* in the settings. New output is then announced, and the lines on screen can be read one by one. It is off by default, because it gives the browser more to do. It is tested for what it hands to the browser, not yet with a screen reader.
 - **Font:** terminals use CaskaydiaCove Nerd Font Mono. It is included with its icons, so nothing has to be installed on the device you browse from. Ligatures are left out.
-- **Scrollback** belongs to tmux. The browser keeps only what it received since the terminal was opened.
+- **Scrollback** belongs to tmux. **Read and search** fetches it, up to the latest 50,000 lines or 2 MiB of the pane in front, and shows it as plain text to search, select and copy. How much there is depends on tmux's `history-limit`, which is 2,000 lines unless you change it. Viewers get only what is on their screen, because the rest may be from before you shared the machine.
+- **Windows:** the button lists the session's windows. On touch devices, a quick swipe sideways over the terminal goes to the next or previous one. As in tmux, this changes the window for everyone attached to the session.
+- **Renaming** a session in the list renames it in tmux.
+
+### Files and images
+
+Drop files on a terminal, paste a screenshot, or use **Send files**. They are stored on the machine, and their paths are typed at the prompt, without Enter. Programs such as coding agents read an image from its path.
+
+Files are kept in `~/.cache/turtty/uploads`, which only your user can open, under names that start with a random part. Each new one removes those older than 7 days, so move what you want to keep. Set `enabled = false` to take none.
+
+### Saved commands
+
+What you type often can be saved once and typed on all your devices with a press, with or without Enter. Saved commands belong to your account, not to a machine, and nobody else sees them. The hub stores them as plain text: leave out passwords. You can keep 100.
 
 ### Other tmux servers
 
@@ -74,8 +92,16 @@ Turn them on in Settings, separately on each device. When a tmux session rings t
 make; printf '\a'
 ```
 
+Or say what happened. Inside tmux, on a machine that runs the service:
+
+```sh
+make && turtty notify "Build is ready" || turtty notify "Build failed"
+```
+
+The words become the notification's text. Add `--session NAME` to use it outside tmux, for example from cron. It reaches the same people as a bell, but also when nobody has looked at the session since the last one.
+
 - **Which machines:** your own from the start, those shared with you only if you ask for it. The switch is on each machine's page.
-- **How soon:** within about 5 seconds. A session notifies at most once a minute, a machine 30 times an hour.
+- **How soon:** within about 5 seconds. A session's bell notifies at most once a minute and `turtty notify` 15 times an hour, a machine 30 times an hour in all. Of several notices within 5 seconds, the last one counts.
 - **Not noticed:** a bell in a window that is on screen in another terminal, because tmux counts it as seen, and bells in herdr.
 - **iPhone and iPad:** iOS 16.4 or later, and only after you add the page to the home screen and open it from there.
 - **Until when:** signing out ends them on that device. A sign-in that merely expires does not.
@@ -107,6 +133,10 @@ command = ["dsh", "--profile", "tui"]
 
 The sessions then behave like any other tmux session.
 
+## Windows
+
+There is no version for Windows. A browser on Windows works like any other. To reach a Windows machine, WSL2 should work: install the Linux version inside it, with systemd turned on, which current versions do by themselves. Nobody has tested this yet. Keep in mind that Windows stops a WSL2 distribution when nothing uses it, and the service with it.
+
 ## Browsers
 
 Current versions of Chrome, Edge, Firefox and Safari. Passkey support requires Chrome or Edge 129, Firefox 120, or Safari 18.4. The automated tests run in Chromium only.
@@ -115,7 +145,8 @@ On touch devices:
 
 - A row of keys adds Esc, Tab, Ctrl, arrows, Paste, Page Up and more. Swipe it sideways for the rest. Tap Ctrl, then a letter or an arrow; hold an arrow to repeat it.
 - Swipe the terminal to scroll. This needs the mouse to be on in tmux, which recent versions do by themselves.
-- **Select text** shows the screen as plain text, to copy with the device's own selection.
+- **Read and search** shows the terminal's text, to copy with the device's own selection.
+- A quick swipe sideways goes to another tmux window. Start it away from the edge, where phones go back a page.
 - Add the page to the home screen to use the whole display.
 
 ## Languages
@@ -137,4 +168,6 @@ To add a language, copy `web/src/i18n/vi.tsx` and translate it, add its tag to `
 | Connections per machine | 100, of which 32 per person. Every open terminal is one |
 | Terminals per machine | 500, of which 64 per person, including those waiting to be resumed |
 | Requests at once per connection | 4 |
-| Message size | 4 KiB from a browser, 256 KiB from a machine. Input travels separately, in pieces of 16 KiB |
+| Files | 20 MB each unless configured otherwise, one at a time per open tab |
+| Saved commands | 100 per person, 2,000 characters each |
+| Message size | 4 KiB from a browser, 256 KiB from a machine. Input and files travel separately, in pieces of 16 KiB |

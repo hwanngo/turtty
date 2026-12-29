@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+New
+
+- Send files and images: drop them, paste a screenshot, or choose them. They are stored on the machine and their paths typed at the prompt
+- Read and search what has scrolled away, and select and copy from it
+- Switch between tmux windows with a button, or by swiping sideways
+- `turtty notify "text"` sends a notification with your own words
+- Save commands, and type them on any device with a press
+- Rename sessions
+
+Machines need this version for all but saved commands. Hubs need it too, and get a new table when they are upgraded.
+
+Fixed
+
+- Dialogs with a text field start in that field, not at their close button, where a space closed them
+
 ## 0.1.1 (2026-12-29)
 
 Security
