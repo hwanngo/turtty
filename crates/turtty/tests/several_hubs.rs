@@ -113,10 +113,20 @@ async fn a_machine_serves_every_hub_it_is_paired_with() {
     let idle = turtty(&home, &["agent"]).output().unwrap();
     assert!(!idle.status.success() && said(&idle).contains("already serves every hub"), "{idle:?}");
 
-    // Once one of two is free, `agent` serves that one.
+    // Once one of two is free, `agent` serves that one, and the other as soon as it is free too.
+    // A key that cannot be used changes nothing for them.
     drop(running);
     until_online(&elsewhere, false).await;
-    let _busy = Identities::new(&home.join(".config/turtty")).lock(&own).unwrap();
-    let _agent = start(&home, &["agent"]);
+    std::fs::write(home.join(".config/turtty/hubs/broken.json"), "{}").unwrap();
+    let identities = Identities::new(&home.join(".config/turtty"));
+    let busy = identities.lock(&elsewhere.base).unwrap();
+    let _hub = start(&home, &serve);
+    while std::net::TcpStream::connect(&listen).is_err() {
+        assert!(Instant::now() < deadline + Duration::from_secs(30), "the hub did not start again");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    until_online(&browser, true).await;
+    assert_eq!(elsewhere.get("machines").await.1[0]["online"], false);
+    drop(busy);
     until_online(&elsewhere, true).await;
 }

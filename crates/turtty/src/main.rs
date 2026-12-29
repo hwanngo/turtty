@@ -27,6 +27,8 @@ use turtty::{
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
+/// How soon to look again whether another process still serves a hub.
+const LOCK_AGAIN: Duration = Duration::from_secs(5);
 const START_YOURSELF: &str = "Now start `turtty agent`, or start it again if it is running.";
 const NOT_PAIRED: &str = "not paired with a hub yet; run `turtty pair <hub> <code>`";
 
@@ -280,43 +282,70 @@ fn database(data_dir: Option<PathBuf>) -> Result<PathBuf, Error> {
 }
 
 async fn agent(identities: &Identities, config: Config) -> Result<(), Error> {
-    let paired = identities.all()?;
+    let paired = usable(identities)?;
     if paired.is_empty() {
+        identities.all()?;
         return Err(NOT_PAIRED.into());
     }
     allow_many_connections();
     tokio::spawn(service::limit_log());
+    let config = Arc::new(config);
     let mut tasks = JoinSet::new();
-    let locks = connect_all(identities, paired, &config, &mut tasks)?;
-    if locks.is_empty() {
-        return Err("another turtty process already serves every hub this machine is paired with".into());
+    if !connect_all(identities, paired, &config, &mut tasks) {
+        return Err("another turtty process already serves every hub this machine is paired with, or their \
+                    locks cannot be used; see the messages above"
+            .into());
     }
     shutdown().await;
     tracing::info!("stopping; terminal sessions keep running");
     Ok(())
 }
 
-/// Serves every hub that no other process serves yet, for as long as the returned locks are held.
+/// The keys that can be used. One that cannot must not keep the other hubs offline.
+fn usable(identities: &Identities) -> Result<Vec<Identity>, IdentityError> {
+    let log = |error| tracing::error!(%error, "cannot serve a hub this machine is paired with");
+    Ok(identities.each()?.into_iter().filter_map(|identity| identity.map_err(log).ok()).collect())
+}
+
+/// Serves these hubs. Returns whether there is one that no other process serves yet.
 fn connect_all(
     identities: &Identities,
     paired: Vec<Identity>,
-    config: &Config,
+    config: &Arc<Config>,
     tasks: &mut JoinSet<()>,
-) -> Result<Vec<File>, IdentityError> {
-    let mut locks = Vec::new();
+) -> bool {
+    let mut any = false;
     for identity in paired {
-        match identities.lock(&identity.hub) {
-            Ok(lock) => locks.push(lock),
-            Err(error @ IdentityError::InUse(_)) => {
-                tracing::warn!("skipping a hub: {error}");
-                continue;
-            }
-            Err(error) => return Err(error),
-        }
+        let lock = identities.lock(&identity.hub);
+        any |= lock.is_ok();
         let address = identity.hub.clone();
-        tasks.spawn(connect(identity, address, config));
+        tasks.spawn(connect_when_free(lock, identities.clone(), identity, address, config.clone()));
     }
-    Ok(locks)
+    any
+}
+
+/// Serves one hub, once no other process does.
+async fn connect_when_free(
+    mut lock: Result<File, IdentityError>,
+    identities: Identities,
+    mut identity: Identity,
+    address: String,
+    config: Arc<Config>,
+) {
+    if let Err(error) = &lock {
+        tracing::warn!("waiting to serve a hub: {error}");
+        while lock.is_err() {
+            tokio::time::sleep(LOCK_AGAIN).await;
+            lock = identities.lock(&identity.hub);
+        }
+        // Meanwhile it may have been unpaired, or paired again with another key.
+        match identities.get(&identity.hub) {
+            Ok(Some(current)) => identity = current,
+            Ok(None) => return,
+            Err(error) => return tracing::error!(%error, "cannot serve a hub"),
+        }
+    }
+    connect(identity, address, &config).await;
 }
 
 /// Serves one hub with its own engine.
@@ -344,6 +373,7 @@ fn allow_many_connections() {
 async fn serve(options: Serve, identities: &Identities, config: Config) -> Result<(), Error> {
     allow_many_connections();
     tokio::spawn(service::limit_log());
+    let config = Arc::new(config);
     let tls = options.tls_cert.zip(options.tls_key).map(|(certificate, key)| Tls { certificate, key });
     let secure = tls.is_some();
     let database = database(options.data_dir)?;
@@ -365,18 +395,16 @@ async fn serve(options: Serve, identities: &Identities, config: Config) -> Resul
     }
     let mut tasks = JoinSet::new();
     tasks.spawn(forget_setup_link(hub.clone(), setup_link));
-    let mut _locks = Vec::new();
     if !options.hub_only {
         // Certificates name the public host, so only plain HTTP can take the shortcut.
         let listen = server.address()?;
         let address = if secure { origin.clone() } else { local_url(listen) };
         // A problem with other hubs must not take this one offline.
-        let others = identities.all().and_then(|paired| {
-            let others = paired.into_iter().filter(|other| is_other(&other.hub, &origin, listen.port()));
-            connect_all(identities, others.collect(), &config, &mut tasks)
-        });
-        match others {
-            Ok(locks) => _locks = locks,
+        match usable(identities) {
+            Ok(mut others) => {
+                others.retain(|other| is_other(&other.hub, &origin, listen.port()));
+                connect_all(identities, others, &config, &mut tasks);
+            }
             Err(error) => tracing::error!(%error, "cannot serve the other hubs this machine is paired with"),
         }
         let identities = identities.clone();
@@ -385,10 +413,7 @@ async fn serve(options: Serve, identities: &Identities, config: Config) -> Resul
                 Ok(identity) => identity,
                 Err(error) => return tracing::error!(%error, "cannot offer this machine's own sessions"),
             };
-            match identities.lock(&origin) {
-                Ok(_lock) => connect(identity, address, &config).await,
-                Err(error) => tracing::error!(%error, "cannot offer this machine's own sessions"),
-            }
+            connect_when_free(identities.lock(&origin), identities, identity, address, config).await;
         });
     }
     server.run(shutdown()).await?;

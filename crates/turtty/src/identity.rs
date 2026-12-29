@@ -117,6 +117,11 @@ impl Identities {
     }
 
     pub fn all(&self) -> Result<Vec<Identity>, IdentityError> {
+        self.each()?.into_iter().collect()
+    }
+
+    /// Every key, or what is wrong with it.
+    pub fn each(&self) -> Result<Vec<Result<Identity, IdentityError>>, IdentityError> {
         let entries = match fs::read_dir(&self.dir) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -127,7 +132,7 @@ impl Identities {
             .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
             .collect();
         paths.sort();
-        paths.iter().map(|path| read(path)).collect()
+        Ok(paths.iter().map(|path| read(path)).collect())
     }
 
     pub fn add(&self, identity: &Identity) -> Result<(), IdentityError> {
