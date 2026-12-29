@@ -228,6 +228,7 @@ export const zh: Dictionary = {
   openLink: "打开链接",
 
   errors: {
+    "That is too much to paste at once. Copy the file to the machine instead.": "内容太长，无法一次粘贴。请改为将文件复制到该机器。",
     "Cannot reach the hub. Check your connection.": "无法连接到 hub。请检查网络连接。",
     "This browser does not support notifications.": "此浏览器不支持通知。",
     "This browser's push service is not supported.": "不支持此浏览器的推送服务。",

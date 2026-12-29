@@ -81,6 +81,14 @@ const languages: Record<string, Dictionary> = {
 const template = (text: (name: string) => string) =>
   new RegExp(text("\0").split("\0").map((part) => part.replace(/[?.()]/g, "\\$&")).join(".+"));
 
+/** Waits until nothing moves any more. A blinking cursor never ends, so only finite animations count. */
+async function settled(page: Page) {
+  await page.waitForTimeout(250);
+  await page.waitForFunction(() =>
+    document.getAnimations().every((a) => a.playState !== "running" || a.effect?.getComputedTiming().endTime === Infinity),
+  );
+}
+
 for (const [locale, t] of Object.entries(languages)) {
   test(`fits every device in ${locale}`, async ({ owner, hub }) => {
     test.setTimeout(90_000);
@@ -89,7 +97,7 @@ for (const [locale, t] of Object.entries(languages)) {
       Object.entries(sizes).map(async ([name, options]) => {
         const page = await openDevice(owner, hub, { ...options, locale });
         const check = async (screen: string) => {
-          await page.waitForTimeout(250);
+          await settled(page);
           await page.screenshot({ path: `test-results/devices/${locale}/${name}-${screen}.png` });
           expect.soft(await problems(page, options.hasTouch ?? false), `${name}, ${screen}`).toEqual([]);
         };
@@ -123,6 +131,8 @@ for (const [locale, t] of Object.entries(languages)) {
 const asking: Record<string, BrowserContextOptions> = {
   "small phone": { ...touch, viewport: { width: 320, height: 568 } },
   "phone on its side, dark": { ...touch, viewport: { width: 844, height: 390 }, colorScheme: "dark" },
+  "phone with its keyboard open": { ...touch, viewport: { width: 375, height: 330 } },
+  "phone on its side with its keyboard open": { ...touch, viewport: { width: 667, height: 190 } },
   "tablet upright, dark": { ...touch, viewport: { width: 820, height: 1180 }, colorScheme: "dark" },
   laptop: { viewport: { width: 1280, height: 720 } },
 };
@@ -140,7 +150,7 @@ for (const [locale, t] of Object.entries(languages)) {
     for (const [name, options] of Object.entries(asking)) {
       const page = await openDevice(owner, hub, { ...options, locale });
       const check = async (screen: string) => {
-        await page.waitForTimeout(250);
+        await settled(page);
         await page.screenshot({ path: `test-results/devices/${locale}/${name}-${screen}.png` });
         expect.soft(await problems(page, options.hasTouch ?? false), `${name}, ${screen}`).toEqual([]);
       };
@@ -151,19 +161,33 @@ for (const [locale, t] of Object.entries(languages)) {
       await expect(rows(page).locator("> div").first()).toHaveText(/^https:\/\/github\.com\s*$/);
       const box = await rows(page).locator("> div").first().boundingBox();
       if (!box) throw new Error("no first line");
-      // xterm.js looks for a link when the mouse moves.
-      await page.mouse.move(box.x + 30, box.y + 4);
-      await page.mouse.move(box.x + 50, box.y + box.height / 2);
-      await expect(terminal(page).locator(".xterm-cursor-pointer")).toHaveCount(1);
+      // xterm.js looks for links once when the mouse comes to a line, perhaps before the link is there.
+      await expect(async () => {
+        await page.mouse.move(box.x + 50, box.y + 4 * box.height);
+        await page.mouse.move(box.x + 50, box.y + box.height / 2);
+        await expect(terminal(page).locator(".xterm-cursor-pointer")).toHaveCount(1, { timeout: 500 });
+      }).toPass();
       await page.mouse.click(box.x + 50, box.y + box.height / 2);
       await expect(page.getByRole("dialog", { name: t.openLinkTitle })).toBeVisible();
       await check("link");
       await page.keyboard.press("Escape");
+      const size = () => hub.tmux("display-message", "-p", "-t", "asks", "#{window_width}x#{window_height}");
+      const before = size();
       hub.tmux("set-buffer", "-w", text);
       await expect(page.getByRole("button", { name: t.ignore })).toBeVisible();
       hub.tmux("set-buffer", "-w", "newer");
       await expect(page.getByRole("button", { name: t.showNewer })).toBeVisible();
       await check("offer");
+      expect.soft(size(), `${name}: an offer leaves the session its size`).toBe(before);
+      const spills = await page.getByRole("status").locator("[tabindex]").evaluate((element) => {
+        const around = element.parentElement?.getBoundingClientRect();
+        return element.getBoundingClientRect().bottom - (around?.bottom ?? 0);
+      });
+      expect.soft(spills, `${name}: the offer keeps to its place`).toBeLessThanOrEqual(0);
+      // Every button can be pressed, however little room there is.
+      await page.getByRole("button", { name: t.showNewer }).click();
+      await page.getByRole("button", { name: t.ignore }).click();
+      await expect(page.getByRole("button", { name: t.ignore })).toHaveCount(0);
       await page.context().close();
     }
   });
@@ -206,7 +230,7 @@ test("stays usable on every device with much to show", async ({ owner, hub }) =>
   const inspect = async (name: string, options: BrowserContextOptions) => {
     const page = await openDevice(owner, hub, options);
     const check = async (screen: string) => {
-      await page.waitForTimeout(250);
+      await settled(page);
       await page.screenshot({ path: `test-results/devices/crowded/${name}-${screen}.png` });
       expect.soft(await problems(page, options.hasTouch ?? false), `${name}, ${screen}`).toEqual([]);
     };

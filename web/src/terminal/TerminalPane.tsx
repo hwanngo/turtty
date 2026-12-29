@@ -15,6 +15,8 @@ import {
   cleanPaste,
   clipboardOffer,
   isReport,
+  linkText,
+  MAX_PASTE,
   pageKey,
   safeLink,
   visible,
@@ -66,6 +68,7 @@ const fontFamily =
 export function TerminalPane({ machine, session, active, onBell, onLeave, refused }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const handle = useRef<Handle | null>(null);
+  const offered = useRef<HTMLDivElement>(null);
   const bell = useRef(onBell);
   const control = useRef(false);
   const [status, setStatus] = useState<Status>({ state: { kind: "connecting" }, viewer: false });
@@ -103,7 +106,13 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
       scrollback: 5000,
       linkHandler: {
         activate: (_, uri, { start, end }) => {
-          const text = terminal.buffer.active.getLine(start.y - 1)?.translateToString(true, start.x - 1, end.x) ?? "";
+          const line = (row: number, ...columns: number[]) =>
+            terminal.buffer.active.getLine(row - 1)?.translateToString(false, ...columns);
+          const text = linkText(
+            line(start.y, start.x - 1, end.x)?.trimEnd() ?? "",
+            { start: start.x === 1, end: end.x >= terminal.cols },
+            (offset) => line(start.y + offset),
+          );
           const address = safeLink(uri);
           if (address === safeLink(text)) openLink(uri);
           else if (address) setLink({ text, address });
@@ -152,8 +161,25 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
     const paste = (text: string) => {
       control.current = false;
       setControlOn(false);
+      if (encoder.encode(text).length > MAX_PASTE) {
+        setNotice(translateError("That is too much to paste at once. Copy the file to the machine instead."));
+        return;
+      }
       terminal.paste(cleanPaste(text));
     };
+    // For screen readers, xterm.js ignores text that no key brought, such as from dictation.
+    let keyed = false;
+    const keyEvent = ({ type }: KeyboardEvent) => {
+      keyed = type === "keydown";
+    };
+    const inputEvent = (event: Event) => {
+      const { inputType, data } = event as InputEvent;
+      if (terminal.options.screenReaderMode && !keyed && inputType === "insertText" && data) terminal.input(data);
+      keyed = false;
+    };
+    element.addEventListener("keydown", keyEvent, true);
+    element.addEventListener("keyup", keyEvent, true);
+    element.addEventListener("input", inputEvent, true);
     // Before xterm.js, which would pass on whatever the clipboard holds.
     const pasteEvent = (event: ClipboardEvent) => {
       event.preventDefault();
@@ -202,6 +228,9 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
       observer.disconnect();
       stopTouch();
       element.removeEventListener("paste", pasteEvent, true);
+      element.removeEventListener("keydown", keyEvent, true);
+      element.removeEventListener("keyup", keyEvent, true);
+      element.removeEventListener("input", inputEvent, true);
       document.fonts.removeEventListener("loadingdone", remeasure);
       socket.close();
       attachment.dispose();
@@ -264,9 +293,13 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
     return () => document.removeEventListener("visibilitychange", show);
   }, [active, machine, session, refused]);
 
-  useEffect(() => {
+  /** Also after a button that is about to disappear, or typing would go nowhere. */
+  const focus = () => {
     // On a phone, focusing would open the keyboard before anybody asked to type.
-    if (active && !matchMedia("(pointer: coarse)").matches) handle.current?.terminal.focus();
+    if (!matchMedia("(pointer: coarse)").matches) handle.current?.terminal.focus();
+  };
+  useEffect(() => {
+    if (active) focus();
   }, [active]);
 
   const press = (text: string) => {
@@ -313,25 +346,66 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
         <Banner action={<Button onClick={onLeave}>{t.closeThisTab}</Button>}>{t.sessionEnded}</Banner>
       )}
       {(state.kind === "detached" || state.kind === "failed") && (
-        <Banner action={<Button onClick={() => handle.current?.attachment.reattach()}>{t.reconnect}</Button>}>
+        <Banner action={
+            <Button
+              onClick={() => {
+                focus();
+                handle.current?.attachment.reattach();
+              }}
+            >
+              {t.reconnect}
+            </Button>
+          }>
           {state.kind === "detached" ? t.detached : translateError(state.message)}
         </Banner>
       )}
       {notice && (
-        <Banner action={<Button onClick={() => setNotice(null)}>{t.dismiss}</Button>}>
+        <Banner action={
+            <Button
+              onClick={() => {
+                focus();
+                setNotice(null);
+              }}
+            >
+              {t.dismiss}
+            </Button>
+          }>
           <Problem>{notice}</Problem>
         </Banner>
       )}
-      {offer && (
-        <Banner
-          roomy
-          action={
-            <>
+      {touchHint === "shown" && (
+        <Banner action={<Button onClick={() => setTouchHint("seen")}>{t.dismiss}</Button>}>{t.touchScrollHint}</Banner>
+      )}
+      <div className="relative isolate min-h-0 flex-1">
+        <div className={`h-full p-1.5 wide:py-3 wide:pr-1 wide:pl-3 ${viewer ? "overflow-auto" : "overflow-hidden"}`}>
+          <div ref={container} className="isolate h-full" />
+        </div>
+        {offer && (
+          // Above the terminal: taking room from it would change the size of the session for everyone.
+          <div
+            role="status"
+            className="absolute inset-x-0 top-0 flex max-h-full flex-col gap-2 border-b border-line bg-panel px-3 py-1.5 text-sm shadow-lg sm:flex-row"
+          >
+            <div ref={offered} tabIndex={0} className="max-h-48 min-h-0 min-w-0 flex-1 overflow-y-auto">
+              {t.wantsToCopy(offer.text.length.toLocaleString(locale))}
+              <code className="mt-1 block rounded-lg border border-line bg-page px-2 py-1 text-xs break-all whitespace-pre-wrap">
+                {visible(offer.text.slice(0, PREVIEW))}
+              </code>
+              {offer.text.length > PREVIEW && (
+                <span className="text-soft">
+                  {t.moreCharacters((offer.text.length - PREVIEW).toLocaleString(locale))}
+                </span>
+              )}
+            </div>
+            <div className="flex shrink-0 flex-wrap gap-2 sm:self-center">
               <Button
                 variant="primary"
                 onClick={() =>
                   void navigator.clipboard.writeText(offer.text).then(
-                    () => setOffer(null),
+                    () => {
+                      focus();
+                      setOffer(null);
+                    },
                     () => setNotice(t.noCopying),
                   )
                 }
@@ -339,29 +413,26 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
                 {t.copy}
               </Button>
               {offer.newer !== undefined && (
-                <Button onClick={() => setOffer({ text: offer.newer ?? "" })}>{t.showNewer}</Button>
+                <Button
+                  onClick={() => {
+                    offered.current?.focus();
+                    setOffer({ text: offer.newer ?? "" });
+                  }}
+                >
+                  {t.showNewer}
+                </Button>
               )}
-              <Button onClick={() => setOffer(null)}>{t.ignore}</Button>
-            </>
-          }
-        >
-          {t.wantsToCopy(offer.text.length.toLocaleString(locale))}
-          <code
-            tabIndex={0}
-            className="mt-1 block max-h-32 overflow-y-auto rounded-lg border border-line bg-page px-2 py-1 text-xs break-all whitespace-pre-wrap"
-          >
-            {visible(offer.text.slice(0, PREVIEW))}
-          </code>
-          {offer.text.length > PREVIEW && (
-            <span className="text-soft">{t.moreCharacters((offer.text.length - PREVIEW).toLocaleString(locale))}</span>
-          )}
-        </Banner>
-      )}
-      {touchHint === "shown" && (
-        <Banner action={<Button onClick={() => setTouchHint("seen")}>{t.dismiss}</Button>}>{t.touchScrollHint}</Banner>
-      )}
-      <div className={`min-h-0 flex-1 p-1.5 wide:py-3 wide:pr-1 wide:pl-3 ${viewer ? "overflow-auto" : "overflow-hidden"}`}>
-        <div ref={container} className="h-full" />
+              <Button
+                onClick={() => {
+                  focus();
+                  setOffer(null);
+                }}
+              >
+                {t.ignore}
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
       {!viewer && (
         <Keys label={t.terminalKeys}>
@@ -445,17 +516,15 @@ interface BannerProps {
   children: ReactNode;
   action?: ReactNode;
   delayed?: boolean;
-  /** Buttons go below rather than squeeze the contents. */
-  roomy?: boolean;
 }
 
-function Banner({ children, action, delayed, roomy }: BannerProps) {
+function Banner({ children, action, delayed }: BannerProps) {
   return (
     <div
       role="status"
       className={`flex min-h-11 flex-wrap items-center gap-2 border-b border-line bg-panel px-3 py-1.5 text-sm mouse:min-h-9 ${delayed ? "appear-late" : ""}`}
     >
-      <div className={`flex-1 ${roomy ? "min-w-[min(20rem,100%)]" : "min-w-0"}`}>{children}</div>
+      <div className="min-w-0 flex-1">{children}</div>
       {action}
     </div>
   );

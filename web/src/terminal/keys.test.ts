@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { arrowKey, cleanPaste, clipboardOffer, isReport, safeLink, visible, withControl } from "./keys";
+import { arrowKey, cleanPaste, clipboardOffer, isReport, linkText, safeLink, visible, withControl } from "./keys";
 
 test("control combinations match a keyboard", () => {
   expect(["c", "C", "[", " ", "?", "é", "ls"].map(withControl)).toEqual([
@@ -11,6 +11,20 @@ test("control combinations match a keyboard", () => {
     "é",
     "ls",
   ]);
+});
+
+test("control works when the keyboard adds a space, but not on words", () => {
+  expect(["c ", "ls ", "  "].map(withControl)).toEqual(["\x03 ", "ls ", "  "]);
+});
+
+test("a wrapped link is read as one", () => {
+  const screen = ["see https://a.b", "/a/path/that/go", "es/on and more "];
+  const near = (row: number) => (offset: number) => screen[row + offset];
+  const url = "https://a.b/a/path/that/goes/on";
+  expect(linkText("https://a.b", { start: false, end: true }, near(0))).toBe(url);
+  expect(linkText("/a/path/that/go", { start: true, end: true }, near(1))).toBe(url);
+  expect(linkText("es/on", { start: true, end: false }, near(2))).toBe(url);
+  expect(linkText("path", { start: false, end: false }, near(1))).toBe("path");
 });
 
 test("control works with arrows in both cursor key modes", () => {

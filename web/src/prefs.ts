@@ -53,7 +53,7 @@ export function setPrefs(change: Partial<Prefs>) {
   usePrefs.setState(change);
 }
 
-/** Takes over what another tab has changed. `prepare` runs before the new choices are shown. */
+/** Takes over what another tab has changed, after `prepare` has run or failed. */
 export function followPrefs(prepare: (next: Prefs) => Promise<unknown>) {
   addEventListener("storage", ({ key, newValue }) => {
     // Without a key, everything was deleted.

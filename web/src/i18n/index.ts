@@ -25,10 +25,14 @@ const loaders: Record<Locale, () => Promise<Dictionary>> = {
 
 const loaded: Partial<Record<Locale, Dictionary>> = { "en-US": en };
 
-/** Has to be done before a language is shown. */
+/** What to show while the wanted language is not there. */
+let latest: Locale = "en-US";
+
+/** Has to be done before a language is shown. If it fails, the one before stays. */
 export async function loadLocale(locale: Locale) {
   try {
     loaded[locale] ??= await loaders[locale]();
+    latest = locale;
   } catch (cause) {
     throw new Error("Cannot reach the hub. Check your connection.", { cause });
   }
@@ -50,9 +54,9 @@ export function matchLocale(wanted: readonly string[]): Locale {
 
 export const wantedLocale = ({ locale } = usePrefs.getState()): Locale => locale ?? matchLocale(navigator.languages);
 
-const shown = (locale: Locale): Locale => (loaded[locale] ? locale : "en-US");
+const shown = (locale: Locale): Locale => (loaded[locale] ? locale : latest);
 
-/** English if the wanted language could not be loaded. */
+/** The one before, or English, if the wanted language could not be loaded. */
 export const currentLocale = (): Locale => shown(wantedLocale());
 
 export function useLocale(): Locale {

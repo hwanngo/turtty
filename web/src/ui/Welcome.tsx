@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useState } from "react";
-import { type CodeDetails, type HubState, api, messageOf, register, signIn } from "../api";
+import { ApiError, type CodeDetails, type HubState, api, messageOf, register, signIn } from "../api";
 import { useT } from "../i18n";
 import { go } from "../route";
 import { Button, Field, Icon, Problem, useAction } from "./kit";
@@ -109,7 +109,8 @@ function EnterCode() {
 export function Join({ code, state, onDone }: { code: string; state: HubState; onDone: () => void }) {
   const t = useT();
   const [details, setDetails] = useState<CodeDetails | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<{ message: string; passing: boolean } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [name, setName] = useState("");
   const { busy, error, run } = useAction();
 
@@ -117,12 +118,17 @@ export function Join({ code, state, onDone }: { code: string; state: HubState; o
     let current = true;
     api.inspect(code).then(
       (found) => current && setDetails(found),
-      (failure: unknown) => current && setProblem(messageOf(failure)),
+      (failure: unknown) => {
+        // Without a connection, too soon, or a fault of the hub: none says anything about the link.
+        const { status } = failure instanceof ApiError ? failure : { status: 0 };
+        const passing = status === 0 || status === 429 || status >= 500;
+        if (current) setProblem({ message: messageOf(failure), passing });
+      },
     );
     return () => {
       current = false;
     };
-  }, [code]);
+  }, [code, attempt]);
 
   const finish = (action: () => Promise<unknown>) =>
     void run(action).then((ok) => {
@@ -131,10 +137,26 @@ export function Join({ code, state, onDone }: { code: string; state: HubState; o
       onDone();
     });
 
+  if (problem?.passing) {
+    return (
+      <Card title={t.checkingLink}>
+        <Problem>{problem.message}</Problem>
+        <Button
+          variant="primary"
+          onClick={() => {
+            setProblem(null);
+            setAttempt(attempt + 1);
+          }}
+        >
+          {t.tryAgain}
+        </Button>
+      </Card>
+    );
+  }
   if (problem) {
     return (
       <Card title={t.badLink}>
-        <p className="text-sm text-soft">{problem} {t.badLinkDetail}</p>
+        <p className="text-sm text-soft">{problem.message} {t.badLinkDetail}</p>
         <Button onClick={() => go("#/", true)}>{t.toStart}</Button>
       </Card>
     );

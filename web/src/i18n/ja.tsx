@@ -235,6 +235,7 @@ export const ja: Dictionary = {
   openLink: "リンクを開く",
 
   errors: {
+    "That is too much to paste at once. Copy the file to the machine instead.": "一度に貼り付けるには長すぎます。代わりにファイルをマシンへコピーしてください。",
     "Cannot reach the hub. Check your connection.": "ハブに接続できません。ネットワークを確認してください。",
     "This browser does not support notifications.": "このブラウザーは通知に対応していません。",
     "This browser's push service is not supported.": "このブラウザーのプッシュサービスには対応していません。",

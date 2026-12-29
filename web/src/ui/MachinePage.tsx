@@ -9,7 +9,15 @@ import { Avatar, Button, Choice, Confirm, Dialog, Field, Icon, Problem, StatusDo
 import { PendingInvites } from "./PendingInvites";
 import { useLoad } from "./useLoad";
 
-export function MachinePage({ machine, me, onChanged }: { machine: Machine; me: string; onChanged: () => void }) {
+interface Props {
+  machine: Machine;
+  /** The list of machines is fetched only now and then, the connection knows at once. */
+  online: boolean;
+  me: string;
+  onChanged: () => void;
+}
+
+export function MachinePage({ machine, online, me, onChanged }: Props) {
   const t = useT();
   const owner = machine.role === "owner";
   const [leaving, setLeaving] = useState(false);
@@ -25,8 +33,8 @@ export function MachinePage({ machine, me, onChanged }: { machine: Machine; me: 
       title={machine.name}
       detail={
         <span className="flex items-center gap-2">
-          <StatusDot online={machine.online} />
-          <span aria-hidden="true">{machine.online ? t.online : t.offline}</span>
+          <StatusDot online={online} />
+          <span aria-hidden="true">{online ? t.online : t.offline}</span>
         </span>
       }
     >

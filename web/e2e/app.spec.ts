@@ -472,8 +472,8 @@ test("asks before a link that hides its address, and opens others at once", asyn
   const click = async (line: number) => {
     const box = await rows(owner).locator("> div").nth(line).boundingBox();
     if (!box) throw new Error("no such line");
-    // xterm.js looks for a link when the mouse moves.
-    await owner.mouse.move(box.x + 40, box.y + 5);
+    // xterm.js looks for links once when the mouse comes to a line.
+    await owner.mouse.move(box.x + 60, box.y + 4 * box.height);
     await owner.mouse.move(box.x + 60, box.y + box.height / 2);
     await expect(terminal(owner).locator(".xterm-cursor-pointer")).toHaveCount(1);
     await owner.mouse.click(box.x + 60, box.y + box.height / 2);
@@ -596,6 +596,10 @@ test("reads terminals to screen readers when asked to, also with a graphics card
   await type(page, "echo spo''ken");
   await expect(terminal(page).getByRole("listitem").filter({ hasText: /^spoken$/ })).toHaveCount(1);
   await expect(terminal(page).locator("[aria-live=assertive]")).toContainText("spoken");
+  // As dictation and emoji pickers do, without any key.
+  await page.keyboard.insertText("echo dicta''ted");
+  await page.keyboard.press("Enter");
+  await expect(terminal(page).getByRole("listitem").filter({ hasText: /^dictated$/ })).toHaveCount(1);
   await newSession(page, "second");
   await expect(page.locator(".xterm-accessibility")).toHaveCount(1);
   await page.getByRole("button", { name: "Settings" }).click();
@@ -663,4 +667,84 @@ test("verifying keeps the account, although the device has a passkey of another 
   expect(database.prepare(codes).all().map((row) => row.name)).toEqual(["Guest"]);
   database.close();
   expect(await signedInAs(owner)).toBe("Guest");
+});
+
+test("typing goes to the terminal again after a dialog or an offer", async ({ owner, hub }) => {
+  await owner.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await newSession(owner, "focus");
+  hub.tmux("set-option", "-g", "set-clipboard", "on");
+  const field = terminal(owner).locator("textarea");
+  await expect(field).toBeFocused();
+  await owner.keyboard.press(process.platform === "darwin" ? "Meta+KeyK" : "Control+Shift+KeyK");
+  await expect(owner.getByRole("combobox")).toBeFocused();
+  await owner.keyboard.press("Escape");
+  await expect(field).toBeFocused();
+  for (const button of ["Ignore", "Copy"]) {
+    hub.tmux("set-buffer", "-w", button);
+    await owner.getByRole("button", { name: button, exact: true }).click();
+    await expect(field).toBeFocused();
+  }
+  hub.tmux("detach-client", "-s", "focus");
+  await owner.getByRole("button", { name: "Reconnect" }).click();
+  await expect(terminal(owner)).toHaveAttribute("data-state", "live");
+  await expect(field).toBeFocused();
+});
+
+test("refuses a paste that would arrive cut off", async ({ owner }) => {
+  await newSession(owner, "large");
+  const paste = (length: number) =>
+    terminal(owner).locator("textarea").evaluate((field, text) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", text);
+      field.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    }, "é".repeat(length / 2));
+  await paste(512 * 1024 + 2);
+  await expect(owner.getByText("That is too much to paste at once.")).toBeVisible();
+  await owner.getByRole("button", { name: "Dismiss" }).click();
+  await type(owner, "echo still here");
+  await expect(rows(owner)).toContainText("still here");
+});
+
+test("a language that cannot be loaded leaves the other tab as it was", async ({ owner, hub }) => {
+  await owner.getByRole("button", { name: "Settings" }).click();
+  await owner.getByLabel("Language").selectOption("Tiếng Việt");
+  await expect(owner.getByRole("heading", { name: "Cài đặt" })).toBeVisible();
+  const other = await owner.context().newPage();
+  await other.goto(`${hub.origin}/#/settings`);
+  await owner.route(/\/ja-[^/]+\.js$/, (route) => route.abort());
+  const failed = owner.waitForEvent("requestfailed");
+  await other.getByLabel("Ngôn ngữ").selectOption("日本語");
+  await failed;
+  await owner.waitForTimeout(500);
+  await expect(owner.getByRole("heading", { name: "Cài đặt" })).toBeVisible();
+});
+
+test("the machine's page follows the connection, not only the list", async ({ owner, hub }) => {
+  await owner.getByRole("button", { name: "Add a machine" }).click();
+  await owner.getByRole("button", { name: "Create a pairing code" }).click();
+  const remote = hub.startAgent(await owner.locator("dialog code", { hasText: "turtty pair" }).innerText());
+  await expect(owner.getByRole("status")).toContainText("is connected", { timeout: 8_000 });
+  await owner.getByRole("button", { name: "Close", exact: true }).click();
+  await owner.getByRole("navigation").getByRole("link", { name: /^Online/ }).last().click();
+  await expect(owner.getByText("Last connected")).toBeVisible();
+  await expect(owner.locator("main").getByRole("img", { name: "Online" })).toBeVisible();
+  await owner.route("**/api/machines", (route) => route.abort());
+  remote.kill();
+  await expect(owner.locator("main").getByRole("img", { name: "Offline" })).toBeVisible();
+});
+
+test("an invitation can be opened again after the connection failed", async ({ owner, browser }) => {
+  await owner.getByRole("navigation").getByRole("link", { name: /^Online/ }).click();
+  await owner.getByRole("button", { name: "Share", exact: true }).click();
+  await owner.getByRole("button", { name: "Create an invitation link" }).click();
+  const link = await owner.locator("dialog code").innerText();
+  const guest = await (await browser.newContext()).newPage();
+  await guest.route("**/api/invites/inspect", (route) => route.abort());
+  await guest.goto(link);
+  await expect(guest.getByText("Cannot reach the hub.")).toBeVisible();
+  await expect(guest.getByText("ask for a new one")).toHaveCount(0);
+  await guest.unroute("**/api/invites/inspect");
+  await guest.getByRole("button", { name: "Try again" }).click();
+  await expect(guest.getByLabel("Your name")).toBeVisible();
+  await guest.context().close();
 });

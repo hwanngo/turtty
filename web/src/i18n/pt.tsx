@@ -253,6 +253,7 @@ export const pt: Dictionary = {
   openLink: "Abrir link",
 
   errors: {
+    "That is too much to paste at once. Copy the file to the machine instead.": "É texto demais para colar de uma vez. Em vez disso, copie o arquivo para a máquina.",
     "Cannot reach the hub. Check your connection.": "Não foi possível acessar o hub. Verifique sua conexão.",
     "This browser does not support notifications.": "Este navegador não oferece suporte a notificações.",
     "This browser's push service is not supported.": "O serviço de notificações deste navegador não é compatível.",

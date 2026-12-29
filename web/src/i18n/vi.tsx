@@ -247,6 +247,7 @@ export const vi: Dictionary = {
   openLink: "Mở liên kết",
 
   errors: {
+    "That is too much to paste at once. Copy the file to the machine instead.": "Nội dung quá dài để dán một lần. Hãy chép tệp sang máy đó.",
     "Cannot reach the hub. Check your connection.": "Không kết nối được tới hub. Hãy kiểm tra mạng.",
     "This browser does not support notifications.": "Trình duyệt này không hỗ trợ thông báo.",
     "This browser's push service is not supported.": "Dịch vụ thông báo của trình duyệt này không được hỗ trợ.",

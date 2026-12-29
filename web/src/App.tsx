@@ -148,6 +148,7 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
   }
 
   const machine = route.page === "machine" ? machines.find((known) => known.id === route.machine) : undefined;
+  const machineView = machine && views.get(machine.id);
   const home = route.page === "home";
   const creatingView = creating && views.get(creating.id);
   const commands: Command[] = searching
@@ -263,7 +264,13 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
               {route.page === "settings" && <Settings user={user} version={version} onSignedOut={onSignedOut} />}
               {route.page === "machine" &&
                 (machine ? (
-                  <MachinePage key={machine.id} machine={machine} me={user.id} onChanged={refresh} />
+                  <MachinePage
+                    key={machine.id}
+                    machine={machine}
+                    online={machineView?.connected ? machineView.online : machine.online}
+                    me={user.id}
+                    onChanged={refresh}
+                  />
                 ) : (
                   <Page title={t.machineMissing}>
                     <p className="text-sm text-soft">{t.machineMissingDetail}</p>

@@ -1,7 +1,7 @@
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { useT } from "../i18n";
 import { type Command, matching } from "./commands";
-import { Icon } from "./kit";
+import { Icon, useModal } from "./kit";
 
 const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 /** Ctrl+K alone belongs to the shell. */
@@ -32,11 +32,7 @@ export function Palette({ commands, onClose }: { commands: Command[]; onClose: (
   const found = matching(commands, query);
   const index = Math.min(picked, found.length - 1);
 
-  useEffect(() => {
-    const element = dialog.current;
-    element?.showModal();
-    return () => element?.close();
-  }, []);
+  useModal(dialog);
 
   const run = (command: Command | undefined) => {
     if (!command) return;
