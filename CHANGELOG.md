@@ -1,9 +1,5 @@
 # Changelog
 
-## Unreleased
-
-- Terminals use CaskaydiaCove Nerd Font Mono on every device, without installing it. Lines are high enough for stacked accents, as in Vietnamese
-
 ## 0.1.1 (2026-12-29)
 
 Security
@@ -16,6 +12,7 @@ Security
 
 New
 
+- Terminals use CaskaydiaCove Nerd Font Mono on every device, without installing it. Lines are high enough for stacked accents, as in Vietnamese
 - A machine that runs a hub also serves the other hubs it is paired with, and one that another process still serves is taken over when it becomes free
 - Support for screen readers, in Settings
 - `--client-address-header` gives everyone behind a proxy limits of their own
