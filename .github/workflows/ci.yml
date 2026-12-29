@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # A release runs all of this too.
+  workflow_call:
 permissions:
   contents: read
 concurrency:
@@ -74,6 +76,7 @@ jobs:
         working-directory: web
       - run: pnpm install --frozen-lockfile --ignore-scripts
         working-directory: crates/hub-worker
+      - run: pnpm --dir web audit && pnpm --dir crates/hub-worker audit
       - run: pnpm lint && pnpm test && pnpm build && pnpm exec playwright install --with-deps chromium
         working-directory: web
       - run: scripts/build-notices --check

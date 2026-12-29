@@ -1,15 +1,16 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # The direct hub, without the machine service: terminals live outside the container.
 
-FROM node:26-alpine AS web
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS web
 WORKDIR /web
-RUN npm install --global corepack && corepack enable
+RUN npm install --global corepack@0.37.0 && corepack enable
 COPY web/package.json web/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm build
 
-FROM rust:1.100-alpine AS build
+# The release workflow builds for macOS with this same version.
+FROM rust:1.101.0-alpine@sha256:fe64528d8717657eee4fabfeebf47335ac9e4f3b942008276853e8e0adb12c09 AS build
 RUN apk add --no-cache build-base cmake perl
 WORKDIR /src
 # Dependencies first, against empty crates, so that this layer survives source changes.

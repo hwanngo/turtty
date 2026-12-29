@@ -101,19 +101,26 @@ Links work once. Device links last 10 minutes, invitations 3 days.
 
 Upgrade the hub before the machines.
 
+### Go back to an earlier version
+
+An earlier hub refuses a database that a later one has changed ("written by a newer version of turtty"). The copy from before the change is `hub.sqlite.v<number>.backup`, next to the database.
+
+1. Take the earlier program from its [release](https://github.com/hwanngo/turtty/releases), or the image with that version as its tag.
+2. If the hub refuses the database, [restore](#restore) that copy.
+
 ## Back up
 
-- **Direct:** `sqlite3 ~/.local/share/turtty/hub.sqlite ".backup backup.sqlite"` is safe while the hub runs. Do not copy the file on its own.
+- **Direct:** `(umask 077 && sqlite3 ~/.local/share/turtty/hub.sqlite ".backup backup.sqlite")` is safe while the hub runs. Do not copy the file on its own.
 - **Container:** stop it and copy the volume:
 
   ```sh
   docker stop turtty
-  docker run --rm -v turtty:/data:ro -v "$PWD":/backup alpine tar -C /data -czf /backup/turtty.tar.gz .
+  docker run --rm -v turtty:/data:ro -v "$PWD":/backup alpine sh -c "umask 077 && tar -C /data -czf /backup/turtty.tar.gz ."
   docker start turtty
   ```
 - **Cloudflare:** nothing to do. D1 keeps a history of 7 days on the free plan and 30 days on the paid one.
 
-The database holds accounts, public keys and hashed secrets, but no terminal contents. A machine's own keys are in `~/.config/turtty`; without a backup of them, pair the machine again.
+Keep a backup private. The database holds accounts, public keys and hashed secrets, but also what is needed to send notifications to your browsers: the hub's key for them and an address and secret per browser. It holds no terminal contents. A machine's own keys are in `~/.config/turtty`; without a backup of them, pair the machine again.
 
 ### Restore
 
