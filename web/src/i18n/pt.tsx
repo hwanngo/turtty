@@ -66,8 +66,10 @@ export const pt: Dictionary = {
       público nem de porta aberta.
     </>
   ),
+  installGuide: "Outras formas de instalar",
   runWithin: "Depois, execute isto nela em até 10 minutos:",
   startService: "Por fim, inicie o serviço. A máquina aparece sozinha na lista.",
+  startServiceHub: (command) => <>Se essa máquina já executa um hub, use {command} nela em vez disso.</>,
   pairWarning:
     "Quem executar primeiro o comando de pareamento conecta a própria máquina à sua conta, então não o compartilhe.",
   createPairCode: "Criar um código de pareamento",
@@ -165,7 +167,7 @@ export const pt: Dictionary = {
     "Este link cria uma conta no seu hub. Ele funciona uma vez, por 3 dias. A pessoa não vê suas máquinas, a menos que você compartilhe alguma.",
   removeUserDetail: "A conta e as máquinas da pessoa são removidas deste hub.",
   activity: "Atividade",
-  activityDetail: "Os últimos 90 dias.",
+  activityDetail: "Os 200 registros mais recentes, de até 90 dias.",
   showAll: "Mostrar tudo",
   licenses: "Licenças",
   actions: {
@@ -191,7 +193,7 @@ export const pt: Dictionary = {
   noOwner: "Este hub ainda não tem proprietário",
   noOwnerDetail:
     "Abra o link de configuração exibido quando o hub foi iniciado. Para obter um novo, execute isto na máquina do hub:",
-  noOwnerCloudflare: "Na Cloudflare, use o código de configuração que você escolheu na implantação.",
+  noOwnerCloudflare: "Na Cloudflare, use o código de configuração exibido pelo script de instalação.",
   signInTitle: "Entre para acessar seus terminais",
   signIn: "Entrar com uma chave de acesso",
   newHere: "É novo aqui ou está em um novo dispositivo?",

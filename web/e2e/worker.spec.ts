@@ -18,7 +18,7 @@ test("the Cloudflare hub carries a session through its own restart", async ({ br
   await becomeOwner(page, worker);
   await page.getByRole("button", { name: "Add a machine" }).click();
   await page.getByRole("button", { name: "Create a pairing code" }).click();
-  worker.startAgent(await page.locator("dialog code").nth(1).innerText());
+  worker.startAgent(await page.locator("dialog code", { hasText: "turtty pair" }).innerText());
   await expect(page.getByRole("status")).toContainText("is connected", { timeout: 10_000 });
   await page.getByRole("button", { name: "Close", exact: true }).click();
 

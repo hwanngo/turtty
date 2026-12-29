@@ -61,6 +61,8 @@ export function App() {
 interface Tab {
   machine: string;
   session: string;
+  /** The last one known, since an ended session is no longer listed. */
+  name?: string;
 }
 
 const keyOf = (tab: Tab) => machineLink(tab.machine, tab.session);
@@ -117,15 +119,16 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
 
   const ids = useMemo(() => machines?.map((machine) => machine.id) ?? [], [machines]);
   const { directory, views } = useDirectory(ids, refused);
-  const { tabs, close } = useTabs(route.page === "machine" ? route : null, machines);
+  const listedName = (tab: Tab) =>
+    views.get(tab.machine)?.sessions?.find((session) => session.id === tab.session)?.name;
+  const { tabs, close } = useTabs(route.page === "machine" ? route : null, machines, listedName);
 
   // Rebuilt rather than taken from the address bar, where the same link can be spelled differently.
   const here = route.page === "machine" ? machineLink(route.machine, route.session ?? undefined) : "";
   const active = route.page === "machine" && route.session !== null ? here : null;
   if (active && ringing.has(active)) setRinging(without(ringing, active));
 
-  const nameOf = (tab: Tab) =>
-    views.get(tab.machine)?.sessions?.find((session) => session.id === tab.session)?.name ?? t.session;
+  const nameOf = (tab: Tab) => tab.name ?? t.session;
   const activeTab = tabs.find((tab) => keyOf(tab) === active);
   const title = activeTab ? nameOf(activeTab) : null;
   useEffect(() => {
@@ -339,7 +342,11 @@ function OnceShown({ shown, children }: { shown: boolean; children: ReactNode })
 const STORAGE = "tabs";
 
 /** Open terminals, remembered for this browser tab only. */
-function useTabs(route: { machine: string; session: string | null } | null, machines: Machine[] | null) {
+function useTabs(
+  route: { machine: string; session: string | null } | null,
+  machines: Machine[] | null,
+  listedName: (tab: Tab) => string | undefined,
+) {
   const [stored, setStored] = useState<Tab[]>(() => {
     try {
       return (JSON.parse(sessionStorage.getItem(STORAGE) ?? "[]") as Tab[]).filter((t) => t.machine && t.session);
@@ -352,6 +359,8 @@ function useTabs(route: { machine: string; session: string | null } | null, mach
   // Adjusting state while rendering avoids a frame without the new terminal.
   if (current && !known && machines?.some((machine) => machine.id === current.machine)) {
     setStored([...stored, current]);
+  } else if (stored.some((tab) => (listedName(tab) ?? tab.name) !== tab.name)) {
+    setStored(stored.map((tab) => ({ ...tab, name: listedName(tab) ?? tab.name })));
   }
   const tabs = stored.filter((tab) => machines?.some((machine) => machine.id === tab.machine));
   const latest = useRef(tabs);

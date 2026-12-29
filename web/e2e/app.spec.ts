@@ -191,7 +191,7 @@ test("remembers the theme, text size and sidebar", async ({ owner }) => {
 test("adds another machine and opens its session", async ({ owner, hub }) => {
   await owner.getByRole("button", { name: "Add a machine" }).click();
   await owner.getByRole("button", { name: "Create a pairing code" }).click();
-  const command = await owner.locator("dialog code").nth(1).innerText();
+  const command = await owner.locator("dialog code", { hasText: "turtty pair" }).innerText();
   const remote = hub.startAgent(command);
   await expect(owner.getByRole("status")).toContainText("is connected", { timeout: 8_000 });
   await owner.getByRole("button", { name: "Close", exact: true }).click();
@@ -556,6 +556,20 @@ test("says when too many terminals are open", async ({ owner, hub }) => {
   await expect(terminal(owner)).toHaveAttribute("data-state", "live");
 });
 
+test("tabs of ended sessions keep their names", async ({ owner, hub }) => {
+  await newSession(owner, "stays");
+  await newSession(owner, "ends");
+  const names = owner.locator("main li a");
+  await expect(names).toHaveText(["stays", "ends"]);
+  hub.tmux("kill-session", "-t", "ends");
+  await expect(terminal(owner)).toHaveAttribute("data-state", "ended");
+  await expect(owner.getByRole("navigation").getByRole("link", { name: "ends" })).toHaveCount(0, { timeout: 12_000 });
+  await expect(names).toHaveText(["stays", "ends"]);
+  await owner.reload();
+  await expect(names).toHaveText(["stays", "ends"]);
+  await expect(owner).toHaveTitle("ends · turtty");
+});
+
 test("several tabs keep each other's settings", async ({ owner, hub }) => {
   const other = await owner.context().newPage();
   await other.goto(`${hub.origin}/#/settings`);
@@ -589,6 +603,19 @@ test("reads terminals to screen readers when asked to, also with a graphics card
   await page.locator("main li").getByRole("link", { name: "aloud" }).click();
   await expect(page.getByRole("textbox", { name: "Ô nhập của terminal" })).toHaveCount(1);
   await browser.close();
+});
+
+test("the Enter that confirms composed text does not pick a result", async ({ owner }) => {
+  await owner.getByRole("button", { name: "Go to" }).click();
+  const field = owner.getByRole("combobox");
+  await field.fill("settings");
+  // As Safari reports it: after the composition, as key 229.
+  const untouched = await field.evaluate((element) =>
+    element.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true, cancelable: true })),
+  );
+  expect(untouched).toBe(true);
+  await field.press("Enter");
+  await expect(owner.getByRole("heading", { name: "Settings" })).toBeVisible();
 });
 
 /** Leaves the browser signed in as a guest, with the owner's passkey still on the device. */

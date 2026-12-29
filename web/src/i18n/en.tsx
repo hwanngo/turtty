@@ -73,8 +73,10 @@ export const en = {
       address or open port.
     </>
   ),
+  installGuide: "Other ways to install",
   runWithin: "Then run this there within 10 minutes:",
   startService: "Finally, start the service. The machine then appears in the list by itself.",
+  startServiceHub: (command: ReactNode) => <>If this machine already runs a hub, run {command} there instead.</>,
   pairWarning:
     "Whoever runs the pairing command first connects their machine to your account, so keep it to yourself.",
   createPairCode: "Create a pairing code",
@@ -170,7 +172,7 @@ export const en = {
     "This link creates one account on your hub. It works once, for 3 days. They cannot see your machines unless you share one.",
   removeUserDetail: "Their account and their machines are removed from this hub.",
   activity: "Activity",
-  activityDetail: "The last 90 days.",
+  activityDetail: "The latest 200 entries, for up to 90 days.",
   showAll: "Show all",
   licenses: "Licenses",
   actions: {
@@ -197,7 +199,7 @@ export const en = {
   noOwner: "This hub has no owner yet",
   noOwnerDetail:
     "Open the setup link printed when the hub started. To get a new one, run this on the hub's machine:",
-  noOwnerCloudflare: "On Cloudflare, use the setup code you chose when deploying.",
+  noOwnerCloudflare: "On Cloudflare, use the setup code that the setup script printed.",
   signInTitle: "Sign in to reach your terminals",
   signIn: "Sign in with a passkey",
   newHere: "New here, or on a new device?",

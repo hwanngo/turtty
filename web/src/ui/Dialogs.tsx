@@ -7,6 +7,8 @@ import { Button, Choice, CopyText, Dialog, Field, Icon, Problem, useAction } fro
 
 export const inviteLink = (code: string) => `${location.origin}/#/join/${code}`;
 
+const GUIDE = "https://github.com/hwanngo/turtty/blob/main/docs/setup.md";
+
 interface NewSessionProps {
   machine: Machine;
   view: MachineView;
@@ -73,12 +75,24 @@ export function AddMachine({ machines, onClose }: { machines: Machine[]; onClose
       <p className="text-sm">
         {t.installDetail(<code>turtty</code>)}
       </p>
+      <div className="grid grid-cols-1 gap-1">
+        <CopyText label={t.copyCommand} text="brew install hwanngo/tap/turtty" />
+        <a
+          href={GUIDE}
+          target="_blank"
+          rel="noreferrer"
+          className="flex min-h-11 items-center justify-self-start text-sm underline mouse:min-h-9"
+        >
+          {t.installGuide}
+        </a>
+      </div>
       {code ? (
         <>
           <p className="text-sm">{t.runWithin}</p>
           <CopyText label={t.copyCommand} text={`turtty pair ${location.origin} ${code.code}`} />
           <p className="text-sm">{t.startService}</p>
           <CopyText label={t.copyCommand} text="turtty service install agent" />
+          <p className="text-sm text-soft">{t.startServiceHub(<code>turtty service restart</code>)}</p>
           <p className="text-sm text-soft">
             {t.pairWarning}
           </p>

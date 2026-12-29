@@ -44,7 +44,8 @@ export function Palette({ commands, onClose }: { commands: Command[]; onClose: (
     command.run();
   };
   const move = (event: KeyboardEvent) => {
-    if (event.nativeEvent.isComposing) return;
+    // Safari ends the composition before it reports the Enter that confirmed it, as key 229.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter") run(found[index]);
     else if (event.key === "ArrowDown") setPicked((index + 1) % Math.max(found.length, 1));
     else if (event.key === "ArrowUp") setPicked((index - 1 + found.length) % Math.max(found.length, 1));

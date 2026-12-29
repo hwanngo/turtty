@@ -102,6 +102,11 @@ for (const [locale, t] of Object.entries(languages)) {
         await page.getByRole("button", { name: template(t.newSessionOn) }).click();
         await check("new-session");
         await page.keyboard.press("Escape");
+        await page.getByRole("button", { name: t.addMachine }).click();
+        await page.getByRole("button", { name: t.createPairCode }).click();
+        await expect(page.locator("dialog code", { hasText: "turtty pair" })).toBeAttached();
+        await check("add");
+        await page.keyboard.press("Escape");
         await page.getByRole("navigation").getByRole("link", { name: new RegExp(`^${t.online}`) }).click();
         await expect(page.getByRole("button", { name: t.share, exact: true })).toBeVisible();
         await check("machine");
@@ -183,7 +188,7 @@ test("stays usable on every device with much to show", async ({ owner, hub }) =>
   for (let i = 1; i <= 24; i += 1) hub.tmux("new-session", "-d", "-s", `project-${i}-with-a-long-name-for-its-session`, "sh");
   await owner.getByRole("button", { name: "Add a machine" }).click();
   await owner.getByRole("button", { name: "Create a pairing code" }).click();
-  const remote = hub.startAgent(await owner.locator("dialog code").nth(1).innerText());
+  const remote = hub.startAgent(await owner.locator("dialog code", { hasText: "turtty pair" }).innerText());
   await expect(owner.getByRole("status")).toContainText("is connected", { timeout: 8_000 });
   await owner.getByRole("button", { name: "Close", exact: true }).click();
   remote.kill();
@@ -213,7 +218,7 @@ test("stays usable on every device with much to show", async ({ owner, hub }) =>
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Add a machine" }).click();
     await page.getByRole("button", { name: "Create a pairing code" }).click();
-    await expect(page.locator("dialog code")).toHaveCount(3);
+    await expect(page.locator("dialog code")).toHaveCount(5);
     await check("add");
     await page.keyboard.press("Escape");
     await page.getByRole("navigation").getByRole("link", { name: /^Online/ }).first().click();

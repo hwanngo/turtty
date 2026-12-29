@@ -60,8 +60,10 @@ export const ja: Dictionary = {
   endAction: "セッションを終了",
   endDetail: (machine) => `${machine} のこのセッションで動いているすべてのプログラムが、全員に対して停止します。`,
   installDetail: (command) => <>Linux か macOS のマシンに {command} をインストールしてください。マシンからこのハブへ接続するため、公開アドレスも開いたポートも必要ありません。</>,
+  installGuide: "その他のインストール方法",
   runWithin: "次に、そのマシンで 10 分以内に実行してください:",
   startService: "最後にサービスを起動してください。マシンは自動的に一覧に表示されます。",
+  startServiceHub: (command) => <>そのマシンですでにハブが動いている場合は、代わりに {command} を実行してください。</>,
   pairWarning: "ペアリングコマンドを最初に実行した人のマシンがあなたのアカウントに接続されます。他の人に教えないでください。",
   createPairCode: "ペアリングコードを作成",
   isConnected: (machine) => `${machine} が接続されました。`,
@@ -148,7 +150,7 @@ export const ja: Dictionary = {
     "このリンクで、あなたのハブにアカウントを 1 つ作成できます。使えるのは 1 回だけで、有効期間は 3 日です。あなたが共有しない限り、相手にマシンは見えません。",
   removeUserDetail: "相手のアカウントとマシンがこのハブから削除されます。",
   activity: "アクティビティ",
-  activityDetail: "過去 90 日間。",
+  activityDetail: "最新の 200 件（最長 90 日間）。",
   showAll: "すべて表示",
   licenses: "ライセンス",
   actions: {
@@ -174,7 +176,7 @@ export const ja: Dictionary = {
   noOwner: "このハブにはまだオーナーがいません",
   noOwnerDetail:
     "ハブの起動時に表示されたセットアップリンクを開いてください。新しいリンクが必要な場合は、ハブのマシンで実行してください:",
-  noOwnerCloudflare: "Cloudflare の場合は、デプロイ時に決めたセットアップコードを使ってください。",
+  noOwnerCloudflare: "Cloudflare の場合は、セットアップスクリプトが表示したセットアップコードを使ってください。",
   signInTitle: "サインインしてターミナルを開く",
   signIn: "パスキーでサインイン",
   newHere: "初めての方、または新しい端末の方",
