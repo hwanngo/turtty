@@ -1,5 +1,5 @@
 use std::{
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     pin::Pin,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -12,7 +12,7 @@ use axum::{
         ConnectInfo, DefaultBodyLimit, Path, Request, State, WebSocketUpgrade,
         ws::{CloseFrame, Message, WebSocket},
     },
-    http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
+    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header},
     response::{IntoResponse, Response},
     routing::{any, get},
 };
@@ -46,7 +46,7 @@ const SILENCE: Duration = Duration::from_secs(70);
 #[allow_missing = true]
 struct Assets;
 
-pub fn router(hub: App) -> Router {
+pub fn router(hub: App, client_address_header: Option<HeaderName>) -> Router {
     let csp = hub_core::content_security_policy(hub.origin());
     let csp = HeaderValue::from_str(&csp).expect("an origin is a valid header value");
     // Only for the app's own files. Answers of the API may hold secrets next to text that somebody
@@ -76,7 +76,23 @@ pub fn router(hub: App) -> Router {
             }
             std::future::ready(response)
         }))
+        .layer(axum::middleware::map_request(move |mut request: Request| {
+            let address = client_address_header.as_ref().and_then(|name| forwarded(request.headers(), name));
+            let client = request.extensions_mut().get_mut::<ConnectInfo<SocketAddr>>();
+            if let (Some(address), Some(ConnectInfo(client))) = (address, client) {
+                client.set_ip(address);
+            }
+            std::future::ready(request)
+        }))
         .with_state(hub)
+}
+
+/// The address the nearest proxy added, which is the last one. The others are what the client
+/// claims. Without an address, everyone shares the allowance of the proxy.
+fn forwarded(headers: &HeaderMap, name: &HeaderName) -> Option<IpAddr> {
+    let last = headers.get_all(name).iter().next_back()?.to_str().ok()?.rsplit(',').next()?.trim();
+    let with_port = last.parse().map(|address: SocketAddr| address.ip());
+    with_port.or_else(|_| last.trim_matches(['[', ']']).parse()).ok()
 }
 
 /// Ends requests whose body never arrives. A WebSocket's request is over once it is accepted.
@@ -105,7 +121,6 @@ fn request(
         origin: text(header::ORIGIN),
         cookie: text(header::COOKIE),
         body,
-        // Forwarding headers are not trusted: behind a proxy, everyone shares one allowance.
         client: client.ip().to_string(),
         now: now(),
     }
@@ -370,4 +385,30 @@ async fn machine(hub: App, machine_id: String, client: String, mut socket: WebSo
     rooms.machine_left(&machine_id, generation);
     hub.machine_seen(&machine_id, now()).await;
     tracing::info!(machine = %machine_id, generation, "machine disconnected");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_nearest_proxy_is_believed() {
+        let name = HeaderName::from_static("x-forwarded-for");
+        let client = |values: &[&'static str]| {
+            let mut headers = HeaderMap::new();
+            for value in values {
+                headers.append(&name, HeaderValue::from_static(value));
+            }
+            forwarded(&headers, &name).map(|address| address.to_string())
+        };
+        assert_eq!(client(&["192.0.2.1"]).as_deref(), Some("192.0.2.1"));
+        assert_eq!(client(&["10.0.0.1, 192.0.2.1"]).as_deref(), Some("192.0.2.1"));
+        assert_eq!(client(&["10.0.0.1", "10.0.0.2,2001:db8::1"]).as_deref(), Some("2001:db8::1"));
+        assert_eq!(client(&["192.0.2.1:5000"]).as_deref(), Some("192.0.2.1"));
+        assert_eq!(client(&["[2001:db8::1]:5000"]).as_deref(), Some("2001:db8::1"));
+        assert_eq!(client(&["[2001:db8::1]"]).as_deref(), Some("2001:db8::1"));
+        for useless in [&[] as &[&str], &[""], &["unknown"], &["192.0.2.1, "], &["192.0.2.1", "_hidden"]] {
+            assert_eq!(client(useless), None, "{useless:?}");
+        }
+    }
 }

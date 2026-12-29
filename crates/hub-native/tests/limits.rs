@@ -15,19 +15,22 @@ use sha2::{Digest, Sha256};
 
 /// A hub with one machine, `m`.
 async fn hub(dir: &Path) -> SocketAddr {
-    hub_with(dir, None).await
+    hub_with(config(dir)).await
 }
 
-async fn hub_with(dir: &Path, tls: Option<Tls>) -> SocketAddr {
-    let server = Server::bind(Config {
+fn config(dir: &Path) -> Config {
+    Config {
         public_url: "http://localhost:7681".into(),
         listen: ([127, 0, 0, 1], 0).into(),
         database: dir.join("hub.sqlite"),
-        tls,
+        tls: None,
         behind_proxy: false,
-    })
-    .await
-    .unwrap();
+        client_address_header: None,
+    }
+}
+
+async fn hub_with(config: Config) -> SocketAddr {
+    let server = Server::bind(config).await.unwrap();
     let rows = vec![
         sql!("INSERT INTO users (id, name, created_at) VALUES ('u', 'u', 0)"),
         sql!(
@@ -126,7 +129,7 @@ async fn speaks_http1_only() {
         .output()
         .expect("openssl is installed");
     assert!(made.status.success(), "{made:?}");
-    let address = hub_with(dir.path(), Some(Tls { certificate, key })).await;
+    let address = hub_with(Config { tls: Some(Tls { certificate, key }), ..config(dir.path()) }).await;
     let client = Command::new("openssl")
         .args(["s_client", "-alpn", "h2,http/1.1", "-connect", &address.to_string()])
         .stdin(Stdio::null())
@@ -249,4 +252,31 @@ async fn slow_and_quiet_browsers_are_kept() {
         assert!(slow.await.unwrap() > size, "the download was cut off");
     }
     quiet.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_proxy_can_say_whom_it_speaks_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let header = Some("x-forwarded-for".parse().unwrap());
+    let unprotected = Config { client_address_header: header, ..config(dir.path()) };
+    assert!(Server::bind(unprotected.clone()).await.is_err(), "anyone could write that header");
+    let address = hub_with(Config { behind_proxy: true, ..unprotected }).await;
+    let guess = |forwarded: &str| {
+        let body = r#"{"code":"WRONG"}"#;
+        let request = format!(
+            "POST /api/invites/inspect HTTP/1.1\r\nHost: x\r\nOrigin: http://localhost:7681\r\n\
+             X-Forwarded-For: {forwarded}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        until_closed(connect(address, &request)).0[9..12].to_owned()
+    };
+    for attempt in 0..10 {
+        assert_eq!(guess(&format!("198.51.100.{attempt}, 192.0.2.1")), "400");
+    }
+    assert_eq!(guess("198.51.100.99, 192.0.2.1"), "429", "a claimed address does not help");
+    assert_eq!(guess("192.0.2.2"), "400", "others keep their allowance");
+    for _ in 0..10 {
+        assert_eq!(guess("nonsense"), "400");
+    }
+    assert_eq!(guess("rubbish"), "429", "without an address, everyone shares one allowance");
 }

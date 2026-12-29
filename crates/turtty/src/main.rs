@@ -10,7 +10,7 @@ use std::{
 
 use clap::{Args, Parser, Subcommand};
 use hub_core::{Db, Hub, Method, Request};
-use hub_native::{Rooms, Server, Sqlite, Tls};
+use hub_native::{HeaderName, Rooms, Server, Sqlite, Tls};
 use serde::Deserialize;
 use tokio::{
     signal::unix::{SignalKind, signal},
@@ -111,6 +111,11 @@ struct Serve {
     /// Allow plain HTTP beyond loopback, because something in front provides HTTPS
     #[arg(long, env = "TURTTY_BEHIND_PROXY")]
     behind_proxy: bool,
+    /// Where that proxy writes the browser's address, such as X-Forwarded-For, so that everyone has
+    /// limits of their own. The last address counts. Only if the proxy always writes it and nobody
+    /// can reach the hub without the proxy
+    #[arg(long, env = "TURTTY_CLIENT_ADDRESS_HEADER", requires = "behind_proxy", value_name = "HEADER")]
+    client_address_header: Option<HeaderName>,
     /// Only run the hub; do not offer this machine's own sessions
     #[arg(long, env = "TURTTY_HUB_ONLY")]
     hub_only: bool,
@@ -233,13 +238,25 @@ fn absolute(path: &Path) -> Result<OsString, Error> {
 impl Serve {
     /// The same options as arguments, including those that came from the environment.
     fn arguments(self) -> Result<Vec<OsString>, Error> {
-        let Self { public_url, listen, data_dir, tls_cert, tls_key, behind_proxy, hub_only } = self;
+        let Self {
+            public_url,
+            listen,
+            data_dir,
+            tls_cert,
+            tls_key,
+            behind_proxy,
+            client_address_header,
+            hub_only,
+        } = self;
         let mut arguments: Vec<OsString> =
             ["serve", "--public-url", &public_url, "--listen", &listen.to_string()].map(Into::into).into();
         for (name, path) in [("--data-dir", data_dir), ("--tls-cert", tls_cert), ("--tls-key", tls_key)] {
             if let Some(path) = path {
                 arguments.extend([name.into(), absolute(&path)?]);
             }
+        }
+        if let Some(header) = client_address_header {
+            arguments.extend(["--client-address-header".into(), header.as_str().into()]);
         }
         for (name, set) in [("--behind-proxy", behind_proxy), ("--hub-only", hub_only)] {
             if set {
@@ -337,6 +354,7 @@ async fn serve(options: Serve, identities: &Identities, config: Config) -> Resul
         database,
         tls,
         behind_proxy: options.behind_proxy,
+        client_address_header: options.client_address_header,
     })
     .await?;
     let hub = server.hub();
@@ -635,11 +653,16 @@ mod tests {
             "/c",
             "--tls-key",
             "/k",
+            "--client-address-header",
+            "x-forwarded-for",
             "--behind-proxy",
             "--hub-only",
         ];
         let Command::Serve(options) = Cli::parse_from(given).command else { panic!() };
         assert_eq!(options.arguments().unwrap(), given[1..]);
+
+        let without_proxy: Vec<_> = given.into_iter().filter(|part| *part != "--behind-proxy").collect();
+        assert!(Cli::try_parse_from(without_proxy).is_err());
     }
 
     #[test]

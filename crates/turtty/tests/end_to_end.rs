@@ -62,6 +62,7 @@ async fn a_browser_reaches_a_shell_and_resumes_after_losing_its_connection() {
         database: dir.path().join("hub.sqlite"),
         tls: None,
         behind_proxy: false,
+        client_address_header: None,
     })
     .await
     .unwrap();

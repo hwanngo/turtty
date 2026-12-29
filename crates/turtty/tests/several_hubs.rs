@@ -55,6 +55,7 @@ async fn hub(dir: &Path) -> Browser {
         database: dir.join("hub.sqlite"),
         tls: None,
         behind_proxy: false,
+        client_address_header: None,
     })
     .await
     .unwrap();

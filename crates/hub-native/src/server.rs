@@ -1,5 +1,6 @@
 use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
+use axum::http::HeaderName;
 use axum_server::{Handle, tls_rustls::RustlsConfig};
 use hub_core::{ConfigError, Db, DbError, Hub};
 use protocol::close;
@@ -30,6 +31,9 @@ pub struct Config {
     pub tls: Option<Tls>,
     /// Allows plain HTTP beyond loopback, for a container or a TLS proxy on another host.
     pub behind_proxy: bool,
+    /// Where the proxy writes the address of the browser it speaks for. Whoever reaches the hub
+    /// without that proxy can write anything there.
+    pub client_address_header: Option<HeaderName>,
 }
 
 #[derive(Debug, Error)]
@@ -45,6 +49,8 @@ pub enum ServeError {
          --behind-proxy if something else provides HTTPS"
     )]
     Plaintext(SocketAddr),
+    #[error("only a hub behind a proxy can take the client's address from a header")]
+    NoProxy,
     #[error("could not load the TLS certificate or key: {0}")]
     Tls(std::io::Error),
     #[error("could not listen on {0}: {1}")]
@@ -57,6 +63,7 @@ pub struct Server {
     hub: App,
     listener: std::net::TcpListener,
     behind_proxy: bool,
+    client_address_header: Option<HeaderName>,
     tls: Option<RustlsConfig>,
 }
 
@@ -64,6 +71,9 @@ impl Server {
     pub async fn bind(config: Config) -> Result<Self, ServeError> {
         if config.tls.is_none() && !config.behind_proxy && !config.listen.ip().is_loopback() {
             return Err(ServeError::Plaintext(config.listen));
+        }
+        if config.client_address_header.is_some() && !config.behind_proxy {
+            return Err(ServeError::NoProxy);
         }
         let db = Sqlite::open(&config.database)?;
         let hub = Arc::new(Hub::new(db, Rooms::default(), &config.public_url)?);
@@ -80,7 +90,8 @@ impl Server {
         let listen = |error| ServeError::Listen(config.listen, error);
         let listener = std::net::TcpListener::bind(config.listen).map_err(listen)?;
         listener.set_nonblocking(true).map_err(listen)?;
-        Ok(Self { hub, listener, behind_proxy: config.behind_proxy, tls })
+        let Config { behind_proxy, client_address_header, .. } = config;
+        Ok(Self { hub, listener, behind_proxy, client_address_header, tls })
     }
 
     pub fn address(&self) -> std::io::Result<SocketAddr> {
@@ -103,7 +114,8 @@ impl Server {
 
     /// Serves until `shutdown` completes, then tells every peer to reconnect later.
     pub async fn run(self, shutdown: impl Future<Output = ()> + Send + 'static) -> Result<(), ServeError> {
-        let service = router(self.hub.clone()).into_make_service_with_connect_info::<SocketAddr>();
+        let service = router(self.hub.clone(), self.client_address_header)
+            .into_make_service_with_connect_info::<SocketAddr>();
         let handle = Handle::new();
         let (rooms, stopping) = (self.hub.live.clone(), handle.clone());
         tokio::spawn(async move {

@@ -12,6 +12,7 @@ async fn direct_hub_passes_the_shared_suite() {
         database: dir.path().join("hub.sqlite"),
         tls: None,
         behind_proxy: false,
+        client_address_header: None,
     })
     .await
     .unwrap();
