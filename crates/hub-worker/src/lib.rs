@@ -7,6 +7,7 @@ mod rooms;
 
 use std::cell::Cell;
 
+use futures_util::StreamExt;
 use hub_core::{Hub, Response as HubResponse};
 use worker::{Context, Env, Headers, Method, Request, Response, Result, Url, event};
 
@@ -139,9 +140,15 @@ async fn api(mut req: Request, env: &Env, hub: &App, path: &str) -> Result<Respo
     if declared.is_some_and(too_large) {
         return Response::error("request too large", 413);
     }
-    let body = if req.method() == Method::Get { Vec::new() } else { req.bytes().await? };
-    if too_large(body.len()) {
-        return Response::error("request too large", 413);
+    // The declared length may be missing, so the body is taken only as far as it is acceptable.
+    let mut body = Vec::new();
+    if let Ok(mut parts) = req.stream() {
+        while let Some(part) = parts.next().await {
+            body.extend(part?);
+            if too_large(body.len()) {
+                return Response::error("request too large", 413);
+            }
+        }
     }
     let Some(request) = hub_request(&req, path, body)? else {
         return Response::error("method not allowed", 405);

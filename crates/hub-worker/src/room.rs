@@ -22,7 +22,7 @@ use crate::{
     rooms::{CLIENT, GRANT, ORIGIN},
 };
 
-/// Machines ping every 25 seconds, so this allows two misses.
+/// Both kinds of peer ping every 25 seconds, so this allows two misses.
 const SILENCE: i64 = 70;
 const MAX_RINGING: usize = 8;
 const CHECK_EVERY: Duration = Duration::from_secs(60);
@@ -50,6 +50,9 @@ enum Peer {
         channel: u32,
         grant: Grant,
         origin: String,
+        /// Missing on sockets from before an upgrade, which pinged long ago.
+        #[serde(default)]
+        since: i64,
     },
     /// A browser told to close before it took all its output, which stays in memory until it does.
     Leaving {
@@ -109,7 +112,7 @@ impl DurableObject for Room {
                 self.authenticate(&socket, challenge, &origin, message).await
             }
             Peer::Machine { origin, .. } => self.relay_machine(message, &origin).await,
-            Peer::Browser { channel, grant, origin } => {
+            Peer::Browser { channel, grant, origin, .. } => {
                 self.relay_browser(&socket, channel, &grant, message);
                 self.recheck(&socket, channel, grant, &origin).await;
             }
@@ -128,13 +131,13 @@ impl DurableObject for Room {
         Ok(())
     }
 
-    /// Runs while browsers are watching, to notice a machine that vanished without a goodbye and
-    /// access that ended while nothing was sent.
+    /// Runs while browsers are watching, to notice peers that vanished without a goodbye and access
+    /// that ended while nothing was sent.
     async fn alarm(&self) -> Result<Response> {
-        self.drop_silent_machine().await;
+        self.drop_silent().await;
         let browsers: Vec<_> = self.state.get_websockets_with_tag(BROWSER);
         join_all(browsers.iter().map(async |socket| {
-            if let Peer::Browser { channel, grant, origin } = peer(socket) {
+            if let Peer::Browser { channel, grant, origin, .. } = peer(socket) {
                 self.recheck(socket, channel, grant, &origin).await;
             }
         }))
@@ -212,9 +215,16 @@ impl Room {
             as usize
     }
 
-    /// Ends the connection of a machine that no longer pings. If it is only asleep, it notices
-    /// when it wakes, connects again and is announced.
-    async fn drop_silent_machine(&self) {
+    /// Ends the connections of browsers and of a machine that no longer ping. If they are only
+    /// asleep, they notice when they wake and connect again.
+    async fn drop_silent(&self) {
+        for socket in self.state.get_websockets_with_tag(BROWSER) {
+            if let Peer::Browser { channel, grant, since, .. } = peer(&socket)
+                && !self.is_alive(&socket, since)
+            {
+                self.browser_left(&socket, channel, &grant, close::RESTART);
+            }
+        }
         for socket in self.state.get_websockets_with_tag(MACHINE) {
             if let Peer::Machine { since, .. } = peer(&socket)
                 && !self.is_alive(&socket, since)
@@ -242,7 +252,7 @@ impl Room {
     }
 
     async fn accept_browser(&self, grant: Grant, origin: String) -> Result<Response> {
-        self.drop_silent_machine().await;
+        self.drop_silent().await;
         // Access may have been withdrawn since the Worker checked it. A revocation that arrives
         // during this check finds no socket to close, and the check may have read the database just
         // before it, so it has to be repeated. Nothing may be awaited between the last check and
@@ -275,7 +285,7 @@ impl Room {
             }
         };
         let status = relay::status(&grant, self.machine().is_some());
-        let peer = Peer::Browser { channel, grant, origin };
+        let peer = Peer::Browser { channel, grant, origin, since: now() };
         let (socket, response) = self.accept(&[BROWSER, &tag(channel)], &peer)?;
         send(&socket, &status);
         self.schedule_check().await?;
@@ -359,7 +369,7 @@ impl Room {
         let Some(socket) = self.state.get_websockets_with_tag(&tag(channel)).into_iter().next() else {
             return;
         };
-        let Peer::Browser { channel, grant, origin } = peer(&socket) else { return };
+        let Peer::Browser { channel, grant, origin, .. } = peer(&socket) else { return };
         match bytes {
             Some(bytes) => drop(socket.send_with_bytes(bytes)),
             None => send(&socket, &text),
@@ -441,9 +451,10 @@ impl Room {
         if !grant.is_stale(now()) {
             return;
         }
+        let Peer::Browser { since, .. } = peer(socket) else { return };
         let store = |grant| {
             let origin = origin.to_owned();
-            drop(socket.serialize_attachment(Peer::Browser { channel, grant, origin }));
+            drop(socket.serialize_attachment(Peer::Browser { channel, grant, origin, since }));
         };
         // Marked as fresh meanwhile, so that a busy session starts only one check.
         store(Grant { checked_at: now(), ..grant.clone() });
