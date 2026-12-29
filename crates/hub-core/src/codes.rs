@@ -77,6 +77,12 @@ pub(crate) fn void_access_codes(user_id: &str, now: i64) -> Statement {
     )
 }
 
+/// Attempts count for a minute. Those from the future are from when the clock was wrong, and would
+/// otherwise count until then; clocks of Workers may differ a little.
+fn forget_attempts(now: i64) -> Statement {
+    sql!("DELETE FROM attempts WHERE window_start <= ?1 OR window_start > ?2", now - 60, now + 60)
+}
+
 /// 130 bits in groups of five letters.
 pub(crate) fn new_code() -> String {
     // '@' would be awkward to type; rejection sampling keeps the other 31 letters uniform.
@@ -155,9 +161,10 @@ impl<D: Db, L: Live> Hub<D, L> {
         let attempts: Option<Attempts> = one(
             &self.db,
             sql!(
-                "SELECT count FROM attempts WHERE key = ?1 AND window_start > ?2",
+                "SELECT count FROM attempts WHERE key = ?1 AND window_start > ?2 AND window_start <= ?3",
                 client_key(&req.client),
-                req.now - 60
+                req.now - 60,
+                req.now + 60
             ),
         )
         .await?;
@@ -167,7 +174,7 @@ impl<D: Db, L: Live> Hub<D, L> {
     async fn count_failure(&self, req: &Request) -> Result<(), DbError> {
         self.db
             .execute(vec![
-                sql!("DELETE FROM attempts WHERE window_start <= ?1", req.now - 60),
+                forget_attempts(req.now),
                 sql!(
                     "INSERT INTO attempts (key, window_start, count) VALUES (?1, ?2, 1)
                      ON CONFLICT (key) DO UPDATE SET count = count + 1",
@@ -184,7 +191,7 @@ impl<D: Db, L: Live> Hub<D, L> {
         let changed = self
             .db
             .execute(vec![
-                sql!("DELETE FROM attempts WHERE window_start <= ?1", req.now - 60),
+                forget_attempts(req.now),
                 sql!(
                     "INSERT INTO attempts (key, window_start, count) VALUES (?1, ?2, 1)
                      ON CONFLICT (key) DO UPDATE SET count = count + 1 WHERE count < ?3",

@@ -9,7 +9,7 @@ use webauthn_rs_proto::{AllowCredentials, ResidentKeyRequirement};
 use crate::{
     ApiError, CodeKind, Db, Hub, Live, Request, Response,
     api::ApiResult,
-    codes::{Code, void_access_codes},
+    codes::Code,
     db::{all, one},
     role_name,
     session::{Cookie, Session},
@@ -240,7 +240,7 @@ impl<D: Db, L: Live> Hub<D, L> {
         let verified = match verify {
             Some(id) => match self.session(req).await {
                 Ok(session) if session.id == id => Some(session),
-                Ok(_) | Err(ApiError::Unauthenticated) => return Err(ApiError::WrongAccount),
+                Ok(_) => return Err(ApiError::WrongAccount),
                 Err(error) => return Err(error),
             },
             None => None,
@@ -276,7 +276,7 @@ impl<D: Db, L: Live> Hub<D, L> {
         if let Some(session) = &verified
             && !self.verified(&session.id, req.now).await?
         {
-            return Err(ApiError::WrongAccount);
+            return Err(ApiError::Unauthenticated);
         }
         self.record(req.now, Some(&user_id), None, "sign_in", "").await;
         if verified.is_some() {
@@ -373,16 +373,25 @@ impl<D: Db, L: Live> Hub<D, L> {
         let changed = self
             .db
             .execute(vec![
+                // As `void_access_codes`, but only if the passkey can go. So it has to come first.
+                sql!(
+                    "UPDATE codes SET consumed_at = ?1
+                     WHERE user_id = ?2 AND consumed_at IS NULL
+                       AND EXISTS (SELECT 1 FROM passkeys WHERE id = ?3 AND user_id = ?2)
+                       AND (SELECT count(*) FROM passkeys WHERE user_id = ?2) > 1",
+                    req.now,
+                    &session.user_id,
+                    id
+                ),
                 sql!(
                     "DELETE FROM passkeys WHERE id = ?1 AND user_id = ?2
                      AND (SELECT count(*) FROM passkeys WHERE user_id = ?2) > 1",
                     id,
                     &session.user_id
                 ),
-                void_access_codes(&session.user_id, req.now),
             ])
             .await?;
-        if changed.first() != Some(&true) {
+        if changed.last() != Some(&true) {
             return Err(ApiError::Conflict("keep at least one passkey, or you could not sign in".into()));
         }
         // Its sessions went with it. Other sockets reconnect on their own.

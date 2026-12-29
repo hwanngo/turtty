@@ -246,8 +246,16 @@ async fn signing_out_everywhere_or_removing_a_passkey_voids_codes_and_invitation
     client.cookies.clear();
     client.register(&device).await.unwrap();
     let (_, device) = client.code("device").await;
+    assert_eq!(client.call(Method::Delete, "passkeys/unknown", Value::Null).await.0, 409);
+    assert!(client.is_valid(&device).await, "nothing was removed");
     assert_eq!(client.call(Method::Delete, &format!("passkeys/{first}"), Value::Null).await.0, 200);
     assert!(!client.is_valid(&device).await);
+
+    let (_, account) = client.call(Method::Get, "account", Value::Null).await;
+    let last = account["passkeys"][0]["id"].as_str().unwrap().to_owned();
+    let (_, device) = client.code("device").await;
+    assert_eq!(client.call(Method::Delete, &format!("passkeys/{last}"), Value::Null).await.0, 409);
+    assert!(client.is_valid(&device).await, "the last passkey stays, and so do the codes");
 }
 
 #[tokio::test]
@@ -297,6 +305,21 @@ async fn asking_for_sign_in_challenges_is_limited() {
     assert_eq!(client.login_after(&passkey, 1).await, 200);
 }
 
+#[tokio::test]
+async fn limits_end_although_the_clock_was_ahead() {
+    let mut client = Client::new();
+    client.now += 30 * DAY;
+    for _ in 0..61 {
+        client.call(Method::Post, "login/start", json!({})).await;
+    }
+    for _ in 0..10 {
+        assert!(!client.is_valid("wrong").await);
+    }
+    client.now -= 30 * DAY;
+    assert_eq!(client.call(Method::Post, "login/start", json!({})).await.0, 200);
+    assert_eq!(client.call(Method::Post, "invites/inspect", json!({ "code": "wrong" })).await.0, 400);
+}
+
 /// Safari refuses the `__Host-` prefix on http://localhost.
 #[tokio::test]
 async fn cookies_have_the_strictest_name_the_address_allows() {
@@ -336,8 +359,7 @@ async fn a_confirmation_counts_only_for_the_session_that_asked() {
     let (_, options) = client.call(Method::Post, "login/start", verify.clone()).await;
     client.hub.db.execute(vec![sql!("DELETE FROM sessions")]).await.unwrap();
     let answer = passkey.get(&options, ORIGIN, Fault::None);
-    let (status, body) = client.call(Method::Post, "login/finish", answer).await;
-    assert_eq!((status, body["error"].clone()), refused);
+    assert_eq!(client.call(Method::Post, "login/finish", answer).await.0, 401);
     assert_eq!(client.status().await, 401, "confirming signs nobody in");
     assert_eq!(client.call(Method::Post, "login/start", verify).await.0, 401);
 }
