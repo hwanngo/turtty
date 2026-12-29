@@ -1,18 +1,19 @@
 //! Keeps one outbound WebSocket to a hub alive and feeds it to the engine.
 
-use std::time::Duration;
+use std::{io, net::SocketAddr, time::Duration};
 
 use futures_util::{SinkExt, StreamExt};
 use protocol::{Frame, HubMessage, PING, PONG, close};
 use thiserror::Error;
 use tokio::{
-    net::TcpStream,
+    net::{TcpStream, lookup_host},
     sync::mpsc,
+    task::JoinSet,
     time::{Instant, MissedTickBehavior, interval, timeout},
 };
 use tokio_tungstenite::{
-    MaybeTlsStream, WebSocketStream, connect_async,
-    tungstenite::{Error, Message},
+    MaybeTlsStream, WebSocketStream, client_async_tls,
+    tungstenite::{Error, Message, client::IntoClientRequest},
 };
 
 use crate::{
@@ -21,6 +22,8 @@ use crate::{
 };
 
 const HANDSHAKE: Duration = Duration::from_secs(15);
+/// How long each of a hub's addresses is tried alone, before the next one joins in.
+const HEAD_START: Duration = Duration::from_millis(250);
 const PING_EVERY: Duration = Duration::from_secs(25);
 /// Two missed pings and some slack.
 const SILENCE: Duration = Duration::from_secs(60);
@@ -158,9 +161,40 @@ fn socket_split(socket: &mut Socket) -> Halves<'_> {
     socket.split()
 }
 
+/// Connects to whichever address answers first. A network may have IPv6 addresses but no way there,
+/// and trying one after the other would use up all the time on those.
+async fn reach(addresses: impl Iterator<Item = SocketAddr>) -> io::Result<TcpStream> {
+    let mut attempts = JoinSet::new();
+    let mut head_start = Duration::ZERO;
+    for address in addresses {
+        attempts.spawn(async move {
+            tokio::time::sleep(head_start).await;
+            TcpStream::connect(address).await
+        });
+        head_start += HEAD_START;
+    }
+    let mut failure = io::Error::new(io::ErrorKind::NotFound, "the hub's name has no address");
+    while let Some(attempt) = attempts.join_next().await {
+        match attempt.map_err(io::Error::other).flatten() {
+            Ok(stream) => return Ok(stream),
+            Err(error) => failure = error,
+        }
+    }
+    Err(failure)
+}
+
+async fn connect(url: &str) -> Result<Socket, Error> {
+    let request = url.into_client_request()?;
+    let uri = request.uri();
+    let host = uri.host().unwrap_or_default().trim_matches(['[', ']']);
+    let port = uri.port_u16().unwrap_or(if uri.scheme_str() == Some("wss") { 443 } else { 80 });
+    let stream = reach(lookup_host((host, port)).await?).await?;
+    Ok(client_async_tls(request, stream).await?.0)
+}
+
 async fn handshake(identity: &Identity, address: &str) -> Result<Socket, Failure> {
     let url = format!("{}/ws/agent/{}", address.replacen("http", "ws", 1), identity.machine_id);
-    let (mut socket, _) = connect_async(url).await.map_err(|error| match error {
+    let mut socket = connect(&url).await.map_err(|error| match error {
         Error::Http(response) if response.status() == 404 => {
             Failure::Refused("the hub does not know it; it may have been removed there".into())
         }
@@ -197,4 +231,39 @@ async fn receive(socket: &mut Socket) -> Result<HubMessage, Failure> {
 
 fn encode(message: &protocol::MachineMessage) -> String {
     serde_json::to_string(message).expect("protocol types serialise")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::TcpSocket;
+
+    /// An address where connecting takes forever: a listener whose queue is full.
+    async fn dead() -> (SocketAddr, impl Sized) {
+        let socket = TcpSocket::new_v4().unwrap();
+        socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
+        let listener = socket.listen(1).unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut queue = Vec::new();
+        while let Ok(stream) = timeout(Duration::from_millis(300), TcpStream::connect(address)).await {
+            queue.push(stream.unwrap());
+        }
+        (address, (listener, queue))
+    }
+
+    #[tokio::test]
+    async fn a_dead_address_does_not_keep_a_machine_offline() {
+        let (dead, _queue) = dead().await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let alive = listener.local_addr().unwrap();
+        let started = Instant::now();
+        let stream = reach([dead, dead, alive].into_iter()).await.unwrap();
+        assert_eq!(stream.peer_addr().unwrap(), alive);
+        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+
+        drop(listener);
+        let refused = reach([alive].into_iter()).await.unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::ConnectionRefused);
+        assert_eq!(reach(std::iter::empty()).await.unwrap_err().kind(), io::ErrorKind::NotFound);
+    }
 }
