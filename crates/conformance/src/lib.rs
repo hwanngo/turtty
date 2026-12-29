@@ -8,8 +8,8 @@ mod passkey;
 use std::time::Duration;
 
 use protocol::{
-    Bell, BrowserMessage, ErrorCode, Frame, FrameKind, HubMessage, MachineMessage, Role, ServiceMessage,
-    close,
+    Bell, BrowserMessage, ErrorCode, Features, Frame, FrameKind, HubMessage, MachineMessage, Role,
+    ServiceMessage, close,
 };
 use serde_json::{Value, json};
 
@@ -34,6 +34,8 @@ pub async fn run(origin: &str, setup_code: &str, unread: Unread) {
     relaying(&owner, &machine).await;
     sharing(origin, &owner, &passkey, &machine).await;
     notifications(&owner, &machine).await;
+    commands(origin, &owner).await;
+    new_messages(&owner, &machine).await;
     let owner = additional_passkeys(origin, owner).await;
     replacement(&owner, &machine).await;
     handshakes(&owner, &machine).await;
@@ -353,7 +355,7 @@ async fn notifications(owner: &Browser, machine: &Machine) {
     let mut service = machine.connect().await.unwrap();
     let mut browser = owner.socket(&format!("/ws/machines/{}", machine.id)).await.unwrap();
     assert!(matches!(browser.message().await, ServiceMessage::MachineStatus { online: true, .. }));
-    let bell = Bell { session: "tmux:$1@1".into(), name: "work".into(), seen_by: Vec::new() };
+    let bell = Bell { session: "tmux:$1@1".into(), name: "work".into(), seen_by: Vec::new(), text: None };
     service.send(&MachineMessage::Bell(bell)).await;
     browser.send(&BrowserMessage::ListSessions { request_id: 1 }).await;
     let (channel, ..) = service.request().await;
@@ -363,6 +365,62 @@ async fn notifications(owner: &Browser, machine: &Machine) {
 
     assert_eq!(owner.patch(&path, json!({ "enabled": true })).await.0, 200);
     assert_eq!(owner.delete_with("push", json!({ "endpoint": endpoint })).await.0, 200);
+}
+
+async fn commands(origin: &str, owner: &Browser) {
+    let command = |text: &str| json!({ "name": " Deploy ", "text": text, "enter": true });
+    assert_eq!(Browser::new(origin).get("commands").await.0, 401);
+    for bad in ["", "  \n", "a\u{1b}b", &"x".repeat(2001)] {
+        assert_eq!(owner.post("commands", command(bad)).await.0, 400, "{bad:?}");
+    }
+    assert_eq!(owner.post("commands", command("git pull\n\tmake")).await.0, 200);
+    let list = async || owner.get("commands").await.1;
+    let known = list().await;
+    let id = known[0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(known, json!([{ "id": id, "name": "Deploy", "text": "git pull\n\tmake", "enter": 1 }]));
+
+    let path = format!("commands/{id}");
+    let changed = json!({ "name": "Rollback", "text": "undo", "enter": false });
+    assert_eq!(owner.patch(&path, changed.clone()).await.0, 200);
+    assert_eq!(list().await, json!([{ "id": id, "name": "Rollback", "text": "undo", "enter": 0 }]));
+    assert_eq!(owner.patch("commands/unknown", changed.clone()).await.0, 404);
+
+    // Somebody else's are out of reach.
+    let code = owner.code(json!({ "kind": "invite" })).await;
+    let mut guest = Browser::new(origin);
+    guest.register(&code, "Reader", Fault::None).await.expect("an invitation creates an account");
+    assert_eq!(guest.get("commands").await.1, json!([]));
+    assert_eq!(guest.patch(&path, changed).await.0, 404);
+    assert_eq!(guest.delete(&path).await.0, 200);
+    assert_eq!(list().await.as_array().unwrap().len(), 1);
+    assert_eq!(owner.delete(&path).await.0, 200);
+    assert_eq!(list().await, json!([]));
+}
+
+/// What version 0.2 added passes in both directions.
+async fn new_messages(owner: &Browser, machine: &Machine) {
+    let mut service = machine.connect().await.unwrap();
+    let mut browser = owner.socket(&format!("/ws/machines/{}", machine.id)).await.unwrap();
+    assert!(matches!(browser.message().await, ServiceMessage::MachineStatus { online: true, .. }));
+    let upload = BrowserMessage::Upload { request_id: 1, name: "a".into(), size: 1 };
+    browser.send(&upload).await;
+    let (channel, role, body) = service.request().await;
+    assert_eq!((role, body), (Role::Operator, upload));
+    let part = Frame { kind: FrameKind::Upload, channel: 9, offset: 0, payload: vec![7] };
+    browser.send_frame(&part).await;
+    assert_eq!(service.frame().await, Frame { channel, ..part });
+    // Escaped, the longest page of history is twice as long.
+    let text = "\"".repeat(64 * 1024);
+    let sessions = Vec::new();
+    let features = Some(Features { max_upload: 5 });
+    for body in [
+        ServiceMessage::Uploaded { request_id: 1, path: "/tmp/a".into() },
+        ServiceMessage::History { request_id: 2, text, before: Some(3) },
+        ServiceMessage::Sessions { request_id: 3, sessions, presets: Vec::new(), features },
+    ] {
+        service.send(&MachineMessage::Event { channel, body: body.clone() }).await;
+        assert_eq!(browser.message().await, body);
+    }
 }
 
 async fn additional_passkeys(origin: &str, owner: Browser) -> Browser {

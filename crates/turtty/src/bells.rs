@@ -50,6 +50,10 @@ impl BellScanner {
     }
 }
 
+/// A hub passes on 30 bells and notices of a machine in an hour. One script in a loop leaves room
+/// for the other sessions.
+const NOTICES_PER_HOUR: usize = 15;
+
 /// Decides which bells are worth reporting.
 #[derive(Debug, Default)]
 pub struct Bells {
@@ -58,6 +62,8 @@ pub struct Bells {
     known: Option<HashSet<(String, String)>>,
     /// When each session was last reported, and who saw it then.
     reported: HashMap<String, (Instant, Vec<String>)>,
+    /// When each session sent words of its own in the last hour.
+    notices: HashMap<String, Vec<Instant>>,
 }
 
 impl Bells {
@@ -67,6 +73,20 @@ impl Bells {
         let known = self.known.replace(now.iter().map(key).collect());
         now.retain(|rung| known.as_ref().is_some_and(|known| !known.contains(&key(rung))));
         now
+    }
+
+    /// Whether to pass on words that `session` sent.
+    pub fn takes_notice(&mut self, session: &str, now: Instant) -> bool {
+        self.notices.retain(|_, sent| {
+            sent.retain(|at| now.duration_since(*at) < Duration::from_secs(3600));
+            !sent.is_empty()
+        });
+        let sent = self.notices.entry(session.to_owned()).or_default();
+        let room = sent.len() < NOTICES_PER_HOUR;
+        if room {
+            sent.push(now);
+        }
+        room
     }
 
     /// Whether to report a bell of `session`. Some programs ring all the time, so one report per
@@ -93,6 +113,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn one_session_cannot_use_up_every_notice() {
+        let (mut bells, start) = (Bells::default(), Instant::now());
+        let passed = (0..100).filter(|_| bells.takes_notice("loop", start)).count();
+        assert_eq!(passed, NOTICES_PER_HOUR);
+        assert!(bells.takes_notice("other", start));
+        assert!(bells.takes_notice("loop", start + Duration::from_secs(3600)));
+    }
+
+    #[test]
     fn tells_bells_from_the_ends_of_strings() {
         let rings = |parts: &[&[u8]]| {
             let mut scanner = BellScanner::default();
@@ -107,7 +136,7 @@ mod tests {
     }
 
     fn window(session: &str, window: &str) -> RungWindow {
-        RungWindow { session: session.into(), window: window.into(), name: "name".into() }
+        RungWindow { session: session.into(), window: window.into(), name: "name".into(), text: None }
     }
 
     #[test]

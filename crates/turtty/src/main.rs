@@ -62,6 +62,14 @@ enum Command {
         #[arg(long, env = "TURTTY_DATA_DIR")]
         data_dir: Option<PathBuf>,
     },
+    /// Notify everyone who wants to know about this tmux session and is not looking at it
+    Notify {
+        /// The session to notify about [default: the one this runs in]
+        #[arg(long)]
+        session: Option<String>,
+        #[arg(required = true)]
+        text: Vec<String>,
+    },
     /// Show paired hubs and check the configuration
     Status,
     /// Run turtty in the background, starting at login
@@ -168,6 +176,10 @@ async fn run(cli: Cli) -> Result<(), Error> {
             Ok(())
         }
         Command::SetupCode { data_dir } => setup_code(data_dir).await,
+        Command::Notify { session, text } => {
+            let tmux = Config::load(&config_path)?.backends.tmux;
+            Ok(tmux.notify(session.as_deref(), &text.join(" ")).await?)
+        }
         Command::Status => status(&identities, &config_path).await,
         Command::Service { action } => {
             if nix::unistd::geteuid().is_root() {
@@ -350,7 +362,8 @@ async fn connect_when_free(
 
 /// Serves one hub with its own engine.
 fn connect(identity: Identity, address: String, config: &Config) -> impl Future<Output = ()> + Send + use<> {
-    let engine = Engine::new(config.backends.clone(), Limits::default(), config.max_role);
+    let engine = Engine::new(config.backends.clone(), Limits::default(), config.max_role)
+        .with_uploads(config.uploads.clone());
     async move {
         let (connections, receiver) = mpsc::channel(1);
         tokio::join!(engine.run(receiver), transport::run(identity, address, connections));

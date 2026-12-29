@@ -13,6 +13,9 @@ pub const VERSION: u16 = 1;
 /// Oldest protocol version this build still accepts (the previous release, once there is one).
 pub const MIN_VERSION: u16 = 1;
 
+/// Bytes of a file a browser may send beyond what the service has stored.
+pub const UPLOAD_WINDOW: u64 = 256 * 1024;
+
 /// Application-level keepalive. Fixed text, so a Durable Object can answer without waking.
 pub const PING: &str = "ping";
 pub const PONG: &str = "pong";

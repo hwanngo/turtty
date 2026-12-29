@@ -56,6 +56,8 @@ pub struct RungWindow {
     pub window: String,
     /// The session's name.
     pub name: String,
+    /// The words of `turtty notify`, which counts as a bell of a window of its own.
+    pub text: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -149,6 +151,12 @@ impl Backends {
             Some(herdr) => herdr.close(session).await,
             None => self.tmux.close(session).await,
         }
+    }
+
+    /// Only for tmux, like everything about windows and history.
+    pub async fn rename(&self, session: &str, name: &str) -> Result<(), BackendError> {
+        validate_name(name)?;
+        self.tmux.rename(session, name).await
     }
 
     /// An error means that nobody knows, not that the session has ended.

@@ -24,6 +24,12 @@ const BELLS_PER_HOUR: i64 = 30;
 const KEEP_FOR: i64 = 4 * 3600;
 const MAX_SESSION_ID: usize = 200;
 const MAX_NAME: usize = 100;
+/// Push services take messages of at least 4 KiB.
+const MAX_WORDS: usize = 300;
+
+fn printable(text: &str, most: usize) -> String {
+    text.chars().filter(|c| !c.is_control()).take(most).collect()
+}
 
 impl<D: Db, L: Live> Hub<D, L> {
     async fn server_key(&self) -> Result<ServerKey, DbError> {
@@ -193,9 +199,14 @@ impl<D: Db, L: Live> Hub<D, L> {
             return Ok(());
         }
 
-        let name: String = bell.name.chars().filter(|c| !c.is_control()).take(MAX_NAME).collect();
+        let name = printable(&bell.name, MAX_NAME);
+        let words = bell.text.as_deref().map(|text| printable(text, MAX_WORDS));
+        let (title, body) = match words.filter(|words| !words.is_empty()) {
+            Some(words) => (format!("{name} · {machine}"), words),
+            None => (name, machine),
+        };
         let message = json!({
-            "machine": machine_id, "session": bell.session, "title": name, "body": machine, "at": now,
+            "machine": machine_id, "session": bell.session, "title": title, "body": body, "at": now,
         });
         let message = message.to_string();
         // Until it is delivered, a newer bell of the same session replaces this one.

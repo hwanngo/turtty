@@ -3,9 +3,10 @@
 use std::{ffi::OsString, os::unix::fs::PermissionsExt, process::Command, time::Duration};
 
 use protocol::{
-    Bell, BrowserMessage, ErrorCode, Frame, FrameKind, HubMessage, MachineMessage, Resume, Role,
-    ServiceMessage, TermSize,
+    Bell, BrowserMessage, ErrorCode, Features, Frame, FrameKind, HubMessage, MachineMessage, Resume, Role,
+    ServiceMessage, TermSize, UPLOAD_WINDOW,
 };
+use tempfile::TempDir;
 use tokio::{
     sync::mpsc,
     time::{Instant, timeout, timeout_at},
@@ -13,6 +14,7 @@ use tokio::{
 use turtty::{
     backend::{Backends, Preset, PresetKind, Tmux},
     engine::{Connection, Engine, Inbound, Limits},
+    uploads::Uploads,
 };
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -20,11 +22,13 @@ const SIZE: TermSize = TermSize { cols: 100, rows: 30 };
 
 struct Server {
     socket: String,
+    uploads: TempDir,
 }
 
 impl Server {
     fn new(test: &str) -> Self {
-        let server = Self { socket: format!("tbtest-{test}-{}", std::process::id()) };
+        let socket = format!("tbtest-{test}-{}", std::process::id());
+        let server = Self { socket, uploads: tempfile::tempdir().unwrap() };
         server.tmux(&[
             "-f",
             "/dev/null",
@@ -77,18 +81,21 @@ impl Server {
         self.engine_with("tmux".into(), limits, max_role)
     }
 
+    fn backend(&self) -> Tmux {
+        let server_args = ["-f", "/dev/null", "-L", &self.socket].map(Into::into).into();
+        Tmux { server_args, ..Tmux::default() }
+    }
+
     fn engine_with(&self, program: OsString, limits: Limits, max_role: Role) -> mpsc::Sender<Connection> {
-        let tmux = Tmux {
-            program,
-            server_args: ["-f", "/dev/null", "-L", &self.socket].map(Into::into).into(),
-            ..Tmux::default()
-        };
+        let tmux = Tmux { program, ..self.backend() };
         let presets = vec![Preset {
             name: "tmux".into(),
             kind: PresetKind::Tmux { command: Vec::new(), directory: None },
         }];
         let (connections, rx) = mpsc::channel(1);
-        tokio::spawn(Engine::new(Backends { tmux, herdr: None, presets }, limits, max_role).run(rx));
+        let uploads = Uploads { directory: self.uploads.path().join("uploads"), max_size: 1 << 20 };
+        let engine = Engine::new(Backends { tmux, herdr: None, presets }, limits, max_role);
+        tokio::spawn(engine.with_uploads(Some(uploads)).run(rx));
         connections
     }
 }
@@ -173,6 +180,11 @@ impl Hub {
         self.attach_as(channel, Role::Operator, "owner", session, resume).await
     }
 
+    async fn upload(&self, channel: u32, offset: u64, payload: &[u8]) {
+        let frame = Frame { kind: FrameKind::Upload, channel, offset, payload: payload.into() };
+        self.inbound.send(Inbound::Frame(frame)).await.unwrap();
+    }
+
     async fn input(&self, channel: u32, text: &str) {
         let frame = Frame { kind: FrameKind::Input, channel, offset: 0, payload: text.into() };
         self.inbound.send(Inbound::Frame(frame)).await.unwrap();
@@ -249,7 +261,10 @@ async fn lists_creates_and_closes_exactly_the_named_session() {
     assert!(matches!(hub.event().await.1, ServiceMessage::Error { code: ErrorCode::NotFound, .. }));
 
     hub.send(1, BrowserMessage::ListSessions { request_id: 3 }).await;
-    let (_, ServiceMessage::Sessions { sessions, presets, .. }) = hub.event().await else { panic!() };
+    let (_, ServiceMessage::Sessions { sessions, presets, features, .. }) = hub.event().await else {
+        panic!()
+    };
+    assert_eq!(features, Some(Features { max_upload: 1 << 20 }));
     assert_eq!(sessions.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["work-long"]);
     assert_eq!(presets.len(), 1);
 }
@@ -490,7 +505,7 @@ async fn requests_cannot_pile_up_processes() {
     let dir = tempfile::tempdir().unwrap();
     let (program, log) = (dir.path().join("tmux"), dir.path().join("log"));
     let script = format!(
-        "#!/bin/sh\ncase \"$*\" in *list-sessions*) echo x >> {}; sleep 0.5;; esac\nexec tmux \"$@\"\n",
+        "#!/bin/sh\ncase \"$*\" in *session_alerts*) echo x >> {}; sleep 0.5;; esac\nexec tmux \"$@\"\n",
         log.display()
     );
     std::fs::write(&program, script).unwrap();
@@ -668,6 +683,7 @@ async fn reports_bells_with_and_without_anybody_attached() {
         session: session.clone(),
         name: "work-long".into(),
         seen_by: seen_by.iter().map(ToString::to_string).collect(),
+        text: None,
     };
     ring();
     assert_eq!(hub.bell().await, expected(&[]));
@@ -685,4 +701,246 @@ async fn reports_bells_with_and_without_anybody_attached() {
     ring();
     let again = timeout(Duration::from_secs(2), hub.bell()).await;
     assert!(again.is_err(), "one report a minute: {again:?}");
+}
+
+fn code(message: ServiceMessage) -> ErrorCode {
+    let ServiceMessage::Error { code, .. } = message else { panic!("unexpected {message:?}") };
+    code
+}
+
+#[tokio::test]
+async fn renames_a_session_without_losing_it() {
+    let server = Server::new("rename");
+    server.tmux(&["new-session", "-d", "-s", "other", "sh"]);
+    let mut hub = Hub::connect(&server.engine(Limits::default(), Role::Operator)).await;
+    let session = server.id("work-long");
+    let rename = |name: &str| BrowserMessage::RenameSession {
+        request_id: 1,
+        session: session.clone(),
+        name: name.into(),
+    };
+    hub.send_as(1, Role::Viewer, "guest", rename("new")).await;
+    assert_eq!(code(hub.event().await.1), ErrorCode::Forbidden);
+    hub.send(1, rename("new")).await;
+    assert_eq!(hub.event().await.1, ServiceMessage::Renamed { request_id: 1 });
+    assert_eq!(server.id("new"), session);
+    hub.send(1, rename("other")).await;
+    assert_eq!(code(hub.event().await.1), ErrorCode::AlreadyExists);
+    hub.send(1, rename("#(touch x)")).await;
+    assert_eq!(code(hub.event().await.1), ErrorCode::Invalid);
+}
+
+#[tokio::test]
+async fn lists_and_switches_windows() {
+    let server = Server::new("windows");
+    let mut hub = Hub::connect(&server.engine(Limits::default(), Role::Operator)).await;
+    let session = server.id("work-long");
+    let select = |window: &str| BrowserMessage::SelectWindow {
+        request_id: 1,
+        session: session.clone(),
+        window: window.into(),
+    };
+    hub.send(1, select("next")).await;
+    assert!(
+        matches!(hub.event().await.1, ServiceMessage::Windows { .. }),
+        "with one window, nothing happens"
+    );
+
+    server.tmux(&["new-window", "-d", "-t", "=work-long:", "-n", "my logs", "sh"]);
+    hub.send_as(
+        1,
+        Role::Viewer,
+        "guest",
+        BrowserMessage::ListWindows { request_id: 1, session: session.clone() },
+    )
+    .await;
+    let (_, ServiceMessage::Windows { windows, .. }) = hub.event().await else { panic!() };
+    let [first, second] = &windows[..] else { panic!("{windows:?}") };
+    assert!(first.active && !second.active && second.name == "my logs", "{windows:?}");
+    hub.send_as(1, Role::Viewer, "guest", select(&second.id)).await;
+    assert_eq!(code(hub.event().await.1), ErrorCode::Forbidden);
+
+    for (window, active) in [(second.id.as_str(), 1), ("next", 0), ("previous", 1)] {
+        hub.send(1, select(window)).await;
+        let (_, ServiceMessage::Windows { windows, .. }) = hub.event().await else { panic!() };
+        assert_eq!(windows.iter().position(|w| w.active), Some(active), "{window}");
+    }
+    // A window of another session, and what is no window at all.
+    server.tmux(&["new-session", "-d", "-s", "other", "sh"]);
+    let other = server.tmux(&["display-message", "-p", "-t", "=other:", "#{window_id}"]);
+    for window in [other.as_str(), "@999", "logs", "@1;kill-server", "+1"] {
+        hub.send(1, select(window)).await;
+        assert_eq!(code(hub.event().await.1), ErrorCode::NotFound, "{window}");
+    }
+}
+
+#[tokio::test]
+async fn operators_read_the_whole_history_in_pages() {
+    let server = Server::new("history");
+    server.tmux(&["set-option", "-g", "history-limit", "20000"]);
+    server.tmux(&[
+        "new-session",
+        "-d",
+        "-s",
+        "log",
+        "-x",
+        "40",
+        "-y",
+        "10",
+        "seq -f 'line %05g é' 12000; exec sleep 60",
+    ]);
+    eventually("the output", || server.tmux(&["capture-pane", "-p", "-t", "=log:"]).contains("12000")).await;
+    let mut hub = Hub::connect(&server.engine(Limits::default(), Role::Operator)).await;
+    let read = |before| BrowserMessage::ReadHistory { request_id: 1, session: server.id("log"), before };
+    hub.send_as(1, Role::Viewer, "guest", read(None)).await;
+    assert_eq!(code(hub.event().await.1), ErrorCode::Forbidden);
+
+    let (mut pages, mut before) = (Vec::new(), None);
+    loop {
+        hub.send(1, read(before)).await;
+        let (_, ServiceMessage::History { text, before: next, .. }) = hub.event().await else { panic!() };
+        pages.push(text);
+        before = next;
+        if before.is_none() {
+            break;
+        }
+    }
+    assert!(pages.len() > 1);
+    pages.reverse();
+    let expected: Vec<_> = (1..=12_000).map(|n| format!("line {n:05} é")).collect();
+    assert!(pages.concat() == expected.join("\n"), "{:?}", &pages[0][..100]);
+    // The copy is gone with its last page.
+    hub.send(1, read(Some(10))).await;
+    assert_eq!(code(hub.event().await.1), ErrorCode::NotFound);
+}
+
+#[tokio::test]
+async fn history_never_comes_from_another_session() {
+    let server = Server::new("histories");
+    for name in ["one", "two"] {
+        let command = format!("seq -f '{name} %05g' 9000; exec sleep 60");
+        server.tmux(&[
+            "set-option",
+            "-g",
+            "history-limit",
+            "20000",
+            ";",
+            "new-session",
+            "-d",
+            "-s",
+            name,
+            &command,
+        ]);
+        let target = format!("={name}:");
+        eventually("the output", || server.tmux(&["capture-pane", "-p", "-t", &target]).contains("09000"))
+            .await;
+    }
+    let mut hub = Hub::connect(&server.engine(Limits::default(), Role::Operator)).await;
+    let read = |request_id, name, before| BrowserMessage::ReadHistory {
+        request_id,
+        session: server.id(name),
+        before,
+    };
+    // The answer about the first no longer matters, whichever comes first.
+    hub.send(1, read(1, "one", None)).await;
+    hub.send(1, read(2, "two", None)).await;
+    let before = loop {
+        let (_, ServiceMessage::History { request_id, text, before }) = hub.event().await else { panic!() };
+        if request_id == 2 {
+            assert!(text.contains("two 09000") && !text.contains("one"));
+            break before;
+        }
+    };
+    hub.send(1, read(3, "one", before)).await;
+    assert_eq!(code(hub.event().await.1), ErrorCode::NotFound);
+    hub.send(1, read(4, "two", before)).await;
+    let (_, ServiceMessage::History { text, .. }) = hub.event().await else { panic!() };
+    assert!(text.contains("two") && !text.contains("one"));
+}
+
+#[tokio::test]
+async fn a_file_cancelled_at_the_last_moment_is_not_kept() {
+    let server = Server::new("cancelled");
+    let mut hub = Hub::connect(&server.engine(Limits::default(), Role::Operator)).await;
+    let mut kept = 0;
+    for request_id in 1..=20 {
+        hub.send(1, BrowserMessage::Upload { request_id, name: "a".into(), size: 0 }).await;
+        hub.send(1, BrowserMessage::CancelUpload).await;
+    }
+    // Answered last, so everything before it is known.
+    hub.send(2, BrowserMessage::ListSessions { request_id: 99 }).await;
+    loop {
+        match hub.event().await.1 {
+            ServiceMessage::Uploaded { .. } => kept += 1,
+            ServiceMessage::Sessions { .. } => break,
+            _ => {}
+        }
+    }
+    let folder = server.uploads.path().join("uploads");
+    let files = || std::fs::read_dir(&folder).map_or(0, Iterator::count);
+    eventually("only what was reported", || files() == kept).await;
+}
+
+#[tokio::test]
+async fn takes_files_from_operators() {
+    let server = Server::new("upload");
+    let mut hub = Hub::connect(&server.engine(Limits::default(), Role::Operator)).await;
+    let folder = server.uploads.path().join("uploads");
+    let announce = |request_id, size| BrowserMessage::Upload { request_id, name: "../a b.png".into(), size };
+    hub.send_as(1, Role::Viewer, "guest", announce(1, 3)).await;
+    assert_eq!(code(hub.event().await.1), ErrorCode::Forbidden);
+    hub.send(1, announce(1, (1 << 20) + 1)).await;
+    assert_eq!(code(hub.event().await.1), ErrorCode::Invalid);
+    hub.upload(1, 0, b"stray").await;
+
+    let content: Vec<u8> = (0..300_000u32).map(|n| n as u8).collect();
+    hub.send(1, announce(2, content.len() as u64)).await;
+    let mut offset = 0;
+    let path = loop {
+        match hub.event().await.1 {
+            ServiceMessage::UploadProgress { request_id: 2, received } => {
+                while offset < content.len() && offset as u64 + 16_384 <= received + UPLOAD_WINDOW {
+                    let end = content.len().min(offset + 16_384);
+                    hub.upload(1, offset as u64, &content[offset..end]).await;
+                    offset = end;
+                }
+            }
+            ServiceMessage::Uploaded { request_id: 2, path } => break path,
+            other => panic!("unexpected {other:?}"),
+        }
+    };
+    assert!(path.starts_with(folder.to_str().unwrap()) && path.ends_with("-a-b.png"), "{path}");
+    assert_eq!(std::fs::read(&path).unwrap(), content);
+
+    // Out of order, cancelled, and left behind by a browser that has gone.
+    let files = || std::fs::read_dir(&folder).unwrap().count();
+    hub.send(1, announce(3, 10)).await;
+    assert!(matches!(hub.event().await.1, ServiceMessage::UploadProgress { received: 0, .. }));
+    hub.upload(1, 5, b"later").await;
+    assert_eq!(code(hub.event().await.1), ErrorCode::Invalid);
+    for end in [BrowserMessage::CancelUpload, BrowserMessage::Detach] {
+        hub.send(1, announce(4, 10)).await;
+        assert!(matches!(hub.event().await.1, ServiceMessage::UploadProgress { received: 0, .. }));
+        hub.send(1, end).await;
+        eventually("unfinished files to go", || files() == 1).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn passes_on_what_notify_says() {
+    let server = Server::new("notify");
+    let tmux = server.backend();
+    tmux.notify(Some("work-long"), "before the start").await.unwrap();
+    let limits = Limits { bells: Duration::from_millis(200), ..Limits::default() };
+    let mut hub = Hub::connect(&server.engine(limits, Role::Operator)).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    // Twice the same words, right after each other.
+    for _ in 0..2 {
+        tmux.notify(Some("work-long"), "xong  #{pid}\n'rồi'\x1b").await.unwrap();
+        let bell = hub.bell().await;
+        assert_eq!(bell.session, server.id("work-long"));
+        assert_eq!(bell.text.as_deref(), Some("xong #{pid} 'rồi'"));
+    }
+    assert!(tmux.notify(Some("work"), "a").await.is_err(), "not by prefix");
+    assert!(tmux.notify(Some("work-long"), " \n").await.is_err());
 }

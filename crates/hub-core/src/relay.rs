@@ -83,13 +83,13 @@ pub fn browser_text(grant: &Grant, channel: u32, text: &str) -> FromBrowser {
 }
 
 pub fn browser_binary(grant: &Grant, channel: u32, mut bytes: Vec<u8>) -> FromBrowser {
-    if !matches!(Frame::peek(&bytes), Ok((FrameKind::Input, _))) {
+    if !matches!(Frame::peek(&bytes), Ok((FrameKind::Input | FrameKind::Upload, _))) {
         return FromBrowser::Close(close::PROTOCOL);
     }
     if grant.role < Role::Operator {
         return FromBrowser::Reply(forbidden(None));
     }
-    // The browser cannot choose whose terminal it types into.
+    // The browser cannot choose whose terminal it types into, or whose file it adds to.
     Frame::set_channel(&mut bytes, channel);
     FromBrowser::Binary(bytes)
 }
@@ -179,6 +179,10 @@ mod tests {
         let close = r#"{"type":"close_session","request_id":1,"session":"tmux:$1"}"#;
         assert!(matches!(browser_text(&viewer, 1, close), FromBrowser::Reply(_)));
         let FromBrowser::Binary(sent) = browser_binary(&grant(Role::Operator), 7, input) else { panic!() };
+        assert_eq!(Frame::decode(&sent).unwrap().channel, 7);
+        let part = Frame { kind: FrameKind::Upload, channel: 0, offset: 0, payload: b"x".to_vec() }.encode();
+        assert!(matches!(browser_binary(&viewer, 1, part.clone()), FromBrowser::Reply(_)));
+        let FromBrowser::Binary(sent) = browser_binary(&grant(Role::Operator), 7, part) else { panic!() };
         assert_eq!(Frame::decode(&sent).unwrap().channel, 7);
     }
 

@@ -6,13 +6,15 @@
 
 use std::{
     collections::{HashMap, hash_map::Entry},
+    io,
+    path::PathBuf,
     sync::Arc,
     time::Duration,
 };
 
 use protocol::{
-    Bell, BrowserMessage, ErrorCode, Frame, FrameKind, HubMessage, MAX_PAYLOAD, MachineMessage, Resume, Role,
-    ServiceMessage, SessionInfo, TermSize,
+    Bell, BrowserMessage, ErrorCode, Features, Frame, FrameKind, HubMessage, MAX_PAYLOAD, MachineMessage,
+    Resume, Role, ServiceMessage, SessionInfo, TermSize, UPLOAD_WINDOW,
 };
 use tokio::{
     sync::mpsc,
@@ -24,7 +26,13 @@ use crate::{
     bells::{BellScanner, Bells},
     pty::{PtyClient, PtyEvent},
     replay::Replay,
+    uploads::Uploads,
 };
+
+/// Bytes of history in one answer. A hub accepts messages of 256 KiB, and escaping may double it.
+const HISTORY_PAGE: usize = 64 * 1024;
+/// Parts of a file that may wait to be stored. A browser that fills its window uses half of them.
+const UPLOAD_QUEUE: usize = 2 * UPLOAD_WINDOW as usize / MAX_PAYLOAD;
 
 #[derive(Debug, Clone)]
 pub struct Limits {
@@ -131,6 +139,21 @@ struct PendingAttach {
     ticket: u64,
 }
 
+/// A file on its way to the disk. Dropping `parts` early discards it.
+struct Upload {
+    request_id: u32,
+    received: u64,
+    parts: mpsc::Sender<Vec<u8>>,
+}
+
+/// The text of a pane, of which a browser reads page after page from the end.
+struct History {
+    request_id: u32,
+    session: String,
+    /// What has not been sent yet. `None` until tmux has answered.
+    text: Option<String>,
+}
+
 struct AttachRequest {
     generation: u64,
     ticket: u64,
@@ -157,6 +180,25 @@ enum Done {
         request: AttachRequest,
         plan: Result<AttachPlan, BackendError>,
     },
+    History {
+        generation: u64,
+        channel: u32,
+        request_id: u32,
+        text: Result<String, BackendError>,
+    },
+    UploadProgress {
+        generation: u64,
+        channel: u32,
+        request_id: u32,
+        received: u64,
+    },
+    /// The file is stored at this path, or `None` if it was given up.
+    UploadEnded {
+        generation: u64,
+        channel: u32,
+        request_id: u32,
+        result: io::Result<Option<PathBuf>>,
+    },
     ClientLeft {
         epoch: String,
         session_exists: bool,
@@ -171,6 +213,12 @@ pub struct Engine {
     backends: Arc<Backends>,
     limits: Limits,
     max_role: Role,
+    /// `None` if this machine takes no files.
+    uploads: Option<Arc<Uploads>>,
+    /// By channel, like everything below that belongs to a browser.
+    uploading: HashMap<u32, Upload>,
+    /// Copies of a pane's text that browsers are still reading.
+    histories: HashMap<u32, History>,
     attachments: Vec<Attachment>,
     pending: HashMap<u32, PendingAttach>,
     /// Backend commands running or waiting, by channel.
@@ -202,6 +250,9 @@ impl Engine {
             backends: Arc::new(backends),
             limits,
             max_role,
+            uploads: None,
+            uploading: HashMap::new(),
+            histories: HashMap::new(),
             attachments: Vec::new(),
             pending: HashMap::new(),
             commands: HashMap::new(),
@@ -218,6 +269,11 @@ impl Engine {
             done_tx,
             done_rx,
         }
+    }
+
+    pub fn with_uploads(mut self, uploads: Option<Uploads>) -> Self {
+        self.uploads = uploads.map(Arc::new);
+        self
     }
 
     /// Runs until `connections` closes. Dropping the engine detaches every client and leaves the
@@ -239,7 +295,11 @@ impl Engine {
                 },
                 inbound = receive(&mut self.connection) => match inbound {
                     Some(Inbound::Message(message)) => self.message(message),
-                    Some(Inbound::Frame(frame)) => self.input(frame),
+                    Some(Inbound::Frame(frame)) => match frame.kind {
+                        FrameKind::Input => self.input(frame),
+                        FrameKind::Upload => self.upload_part(frame),
+                        FrameKind::Output => {}
+                    },
                     None => self.disconnected(),
                 },
                 Some(event) = self.pty_rx.recv() => self.pty_event(event),
@@ -268,6 +328,8 @@ impl Engine {
         self.connection = None;
         self.pending.clear();
         self.commands.clear();
+        self.uploading.clear();
+        self.histories.clear();
         self.list_next.clear();
         self.listing.clear();
         let now = Instant::now();
@@ -312,6 +374,47 @@ impl Engine {
                     }
                 });
             }
+            BrowserMessage::RenameSession { request_id, session, name } => {
+                self.reply(channel, request_id, move |backends| async move {
+                    match backends.rename(&session, &name).await {
+                        Ok(()) => ServiceMessage::Renamed { request_id },
+                        Err(error) => failure(request_id, &error),
+                    }
+                });
+            }
+            BrowserMessage::ListWindows { request_id, session } => {
+                self.reply(channel, request_id, move |backends| async move {
+                    windows(request_id, &backends, &session).await
+                });
+            }
+            BrowserMessage::SelectWindow { request_id, session, window } => {
+                self.reply(channel, request_id, move |backends| async move {
+                    match backends.tmux.select_window(&session, &window).await {
+                        Ok(()) => windows(request_id, &backends, &session).await,
+                        Err(error) => failure(request_id, &error),
+                    }
+                });
+            }
+            BrowserMessage::ReadHistory { request_id, session, before: None } => {
+                if !self.start_command(channel, request_id) {
+                    return;
+                }
+                let reading = History { request_id, session: session.clone(), text: None };
+                self.histories.insert(channel, reading);
+                let (backends, done, generation) =
+                    (self.backends.clone(), self.done_tx.clone(), self.generation);
+                tokio::spawn(async move {
+                    let text = backends.tmux.history(&session).await;
+                    let _ = done.send(Done::History { generation, channel, request_id, text });
+                });
+            }
+            BrowserMessage::ReadHistory { request_id, session, before: Some(before) } => {
+                self.history_page(channel, request_id, &session, before);
+            }
+            BrowserMessage::Upload { request_id, name, size } => {
+                self.start_upload(channel, request_id, name, size);
+            }
+            BrowserMessage::CancelUpload => drop(self.uploading.remove(&channel)),
             BrowserMessage::Attach { request_id, session, size, resume } => {
                 let previous = self.on_channel(channel).map(|attachment| attachment.epoch.clone());
                 self.detach(channel);
@@ -340,8 +443,12 @@ impl Engine {
                     let _ = done.send(Done::Attach { request, plan });
                 });
             }
-            BrowserMessage::Detach => self.detach(channel),
+            BrowserMessage::Detach => {
+                self.forget(channel);
+                self.detach(channel);
+            }
             BrowserMessage::Leave => {
+                self.forget(channel);
                 self.pending.remove(&channel);
                 self.attachments.retain(|a| a.channel() != Some(channel));
             }
@@ -373,9 +480,6 @@ impl Engine {
     }
 
     fn input(&mut self, frame: Frame) {
-        if frame.kind != FrameKind::Input {
-            return;
-        }
         let channel = frame.channel;
         let Some(attachment) = self.on_channel(channel) else { return };
         if attachment.role < Role::Operator {
@@ -387,6 +491,80 @@ impl Engine {
             let message = "only part of your input arrived: the program is not reading".to_owned();
             self.error(channel, None, ErrorCode::InputOverflow, message);
             self.finish(&epoch, ServiceMessage::Detached);
+        }
+    }
+
+    /// Drops what a browser was sending or reading.
+    fn forget(&mut self, channel: u32) {
+        self.uploading.remove(&channel);
+        self.histories.remove(&channel);
+    }
+
+    /// Each part is sent once and then dropped.
+    fn history_page(&mut self, channel: u32, request_id: u32, session: &str, before: u64) {
+        let history = self.histories.get_mut(&channel).filter(|history| history.session == session);
+        let text = history.and_then(|history| history.text.as_mut());
+        let page = text.and_then(|text| {
+            let (start, _) = last_page(text, before)?;
+            text.truncate(usize::try_from(before).ok()?);
+            Some((start, text.split_off(start)))
+        });
+        let Some((start, text)) = page else {
+            let message = "the text is no longer there; open it again".to_owned();
+            return self.error(channel, Some(request_id), ErrorCode::NotFound, message);
+        };
+        let body = ServiceMessage::History { request_id, text, before: (start > 0).then_some(start as u64) };
+        if start == 0 {
+            self.histories.remove(&channel);
+        }
+        self.event(channel, body);
+    }
+
+    fn start_upload(&mut self, channel: u32, request_id: u32, name: String, size: u64) {
+        self.uploading.remove(&channel);
+        let refuse = move |code, message: String| ServiceMessage::Error {
+            request_id: Some(request_id),
+            code,
+            message,
+        };
+        let Some(uploads) = self.uploads.clone() else {
+            let message = "this machine does not take files".to_owned();
+            return self.event(channel, refuse(ErrorCode::Forbidden, message));
+        };
+        if size > uploads.max_size {
+            let message = "that file is too large for this machine".to_owned();
+            return self.event(channel, refuse(ErrorCode::Invalid, message));
+        }
+        if !self.start_command(channel, request_id) {
+            return;
+        }
+        let (parts, receiver) = mpsc::channel(UPLOAD_QUEUE);
+        self.uploading.insert(channel, Upload { request_id, received: 0, parts });
+        let (done, generation) = (self.done_tx.clone(), self.generation);
+        tokio::spawn(async move {
+            let report = |received| {
+                let _ = done.send(Done::UploadProgress { generation, channel, request_id, received });
+            };
+            let result = uploads.receive(&name, size, receiver, report).await;
+            let _ = done.send(Done::UploadEnded { generation, channel, request_id, result });
+        });
+    }
+
+    fn uploads(&self, generation: u64, channel: u32, request_id: u32) -> bool {
+        generation == self.generation
+            && self.uploading.get(&channel).is_some_and(|upload| upload.request_id == request_id)
+    }
+
+    fn upload_part(&mut self, frame: Frame) {
+        // What arrives after the end of an upload was already on its way.
+        let Some(upload) = self.uploading.get_mut(&frame.channel) else { return };
+        let expected = frame.offset == upload.received;
+        upload.received += frame.payload.len() as u64;
+        if !expected || upload.parts.try_send(frame.payload).is_err() {
+            let request_id = upload.request_id;
+            self.uploading.remove(&frame.channel);
+            let message = "the file did not arrive in order".to_owned();
+            self.error(frame.channel, Some(request_id), ErrorCode::Invalid, message);
         }
     }
 
@@ -557,6 +735,56 @@ impl Engine {
                     Err(error) => self.event(request.channel, failure(request.request_id, &error)),
                 }
             }
+            Done::History { generation, channel, request_id, text } => {
+                if generation != self.generation {
+                    return;
+                }
+                self.command_done(channel);
+                let text = match text {
+                    Ok(text) => text,
+                    Err(error) => return self.event(channel, failure(request_id, &error)),
+                };
+                // Unless the browser has left or asked again meanwhile.
+                if let Some(history) =
+                    self.histories.get_mut(&channel).filter(|history| history.request_id == request_id)
+                {
+                    let (session, end) = (history.session.clone(), text.len() as u64);
+                    history.text = Some(text);
+                    self.history_page(channel, request_id, &session, end);
+                }
+            }
+            Done::UploadProgress { generation, channel, request_id, received } => {
+                if self.uploads(generation, channel, request_id) {
+                    self.event(channel, ServiceMessage::UploadProgress { request_id, received });
+                }
+            }
+            Done::UploadEnded { generation, channel, request_id, result } => {
+                if generation == self.generation {
+                    self.command_done(channel);
+                }
+                let wanted = self.uploads(generation, channel, request_id);
+                if wanted {
+                    self.uploading.remove(&channel);
+                }
+                match result {
+                    Ok(Some(path)) if wanted => {
+                        let path = path.to_string_lossy().into_owned();
+                        self.event(channel, ServiceMessage::Uploaded { request_id, path });
+                    }
+                    // Cancelled when all of it had arrived already.
+                    Ok(Some(path)) => {
+                        tokio::spawn(tokio::fs::remove_file(path));
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::warn!(%error, "could not store a file");
+                        if wanted {
+                            let message = format!("could not store the file: {error}");
+                            self.error(channel, Some(request_id), ErrorCode::Backend, message);
+                        }
+                    }
+                }
+            }
             Done::ClientLeft { epoch, session_exists } => {
                 let body =
                     if session_exists { ServiceMessage::Detached } else { ServiceMessage::SessionEnded };
@@ -566,15 +794,19 @@ impl Engine {
             Done::Rung(result) => {
                 self.looking = false;
                 // After an error, what is known stays, or everything would count as new.
-                for rung in result.map(|now| self.bells.newly_rung(now)).unwrap_or_default() {
-                    if self.wants_report(&rung.session) {
-                        self.report_bell(rung.session, rung.name);
+                let mut rung = result.map(|now| self.bells.newly_rung(now)).unwrap_or_default();
+                // Words come first: they do not wait for a quiet minute, and silence the bell beside them.
+                rung.sort_by_key(|rung| rung.text.is_none());
+                for RungWindow { session, name, text, .. } in rung {
+                    let fits = text.is_none() || self.bells.takes_notice(&session, Instant::now());
+                    if fits && (self.wants_report(&session) || text.is_some()) {
+                        self.report_bell(session, name, text);
                     }
                 }
             }
             Done::Heard(session) => {
                 if let Some(session) = session {
-                    self.report_bell(session.id, session.name);
+                    self.report_bell(session.id, session.name, None);
                 }
             }
         }
@@ -662,10 +894,10 @@ impl Engine {
         principals
     }
 
-    fn report_bell(&self, session: String, name: String) {
+    fn report_bell(&self, session: String, name: String, text: Option<String>) {
         if let Some(connection) = &self.connection {
             let seen_by = self.watching(&session);
-            let _ = connection.control.send(MachineMessage::Bell(Bell { session, name, seen_by }));
+            let _ = connection.control.send(MachineMessage::Bell(Bell { session, name, seen_by, text }));
         }
     }
 
@@ -770,6 +1002,7 @@ impl Engine {
     }
 
     fn listed(&mut self, result: &Result<Vec<SessionInfo>, BackendError>) {
+        let features = Features { max_upload: self.uploads.as_ref().map_or(0, |uploads| uploads.max_size) };
         for (channel, request_id) in std::mem::take(&mut self.listing) {
             self.command_done(channel);
             let body = match result {
@@ -777,6 +1010,7 @@ impl Engine {
                     request_id,
                     sessions: sessions.clone(),
                     presets: self.backends.presets(),
+                    features: Some(features),
                 },
                 Err(error) => failure(request_id, error),
             };
@@ -828,6 +1062,23 @@ async fn reserve(
     }
 }
 
+async fn windows(request_id: u32, backends: &Backends, session: &str) -> ServiceMessage {
+    match backends.tmux.windows(session).await {
+        Ok(windows) => ServiceMessage::Windows { request_id, windows },
+        Err(error) => failure(request_id, &error),
+    }
+}
+
+/// The page of `text` that ends at `before` and where it starts, preferably at a line. `None` if
+/// `before` is not a place in the text.
+fn last_page(text: &str, before: u64) -> Option<(usize, &str)> {
+    let text = text.get(..usize::try_from(before).ok()?)?;
+    let from = text.ceil_char_boundary(text.len().saturating_sub(HISTORY_PAGE));
+    let line = text[from..].find('\n').map(|end| from + end + 1).filter(|&line| line < text.len());
+    let start = if from == 0 { 0 } else { line.unwrap_or(from) };
+    Some((start, &text[start..]))
+}
+
 fn created(request_id: u32, session: SessionInfo) -> ServiceMessage {
     ServiceMessage::Created { request_id, session }
 }
@@ -847,4 +1098,30 @@ fn new_epoch() -> String {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).expect("the operating system provides randomness");
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pages_add_up_to_the_whole_text() {
+        for text in ["", "short", &"é line\n".repeat(50_000), &"é".repeat(100_000)] {
+            let (mut before, mut pages) = (text.len(), Vec::new());
+            loop {
+                let (start, page) = last_page(text, before as u64).unwrap();
+                assert!(page.len() <= HISTORY_PAGE);
+                pages.push(page);
+                if start == 0 {
+                    break;
+                }
+                assert!(start < before);
+                before = start;
+            }
+            pages.reverse();
+            assert_eq!(pages.concat(), *text);
+        }
+        assert_eq!(last_page("é", 1), None);
+        assert_eq!(last_page("a", 2), None);
+    }
 }

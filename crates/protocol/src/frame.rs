@@ -11,6 +11,9 @@ pub enum FrameKind {
     Output = 1,
     /// Keyboard input, browser to service. `offset` is unused and zero.
     Input = 2,
+    /// Part of a file, browser to service. `offset` is the position of the first payload byte. Only
+    /// for services that announce [`crate::Features`]; earlier ones drop the connection.
+    Upload = 3,
 }
 
 /// `version:u8, kind:u8, channel:u32, offset:u64, payload`, integers big-endian.
@@ -63,6 +66,7 @@ impl Frame {
         let kind = match bytes[1] {
             1 => FrameKind::Output,
             2 => FrameKind::Input,
+            3 => FrameKind::Upload,
             other => return Err(FrameError::Kind(other)),
         };
         let payload = bytes.len() - HEADER_LEN;

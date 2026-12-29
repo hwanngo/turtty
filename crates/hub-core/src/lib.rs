@@ -7,6 +7,7 @@ mod alerts;
 mod api;
 mod auth;
 mod codes;
+mod commands;
 mod db;
 mod machines;
 pub mod relay;

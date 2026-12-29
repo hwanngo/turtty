@@ -8,7 +8,12 @@ use protocol::Role;
 use serde::Deserialize;
 use thiserror::Error;
 
-use crate::backend::{Backends, Herdr, Preset, PresetKind, Tmux};
+use crate::{
+    backend::{Backends, Herdr, Preset, PresetKind, Tmux},
+    uploads::Uploads,
+};
+
+const MAX_UPLOAD_MB: u64 = 20;
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -27,6 +32,7 @@ struct File {
     max_role: Option<Role>,
     tmux: TmuxSection,
     herdr: HerdrSection,
+    uploads: UploadsSection,
     /// Prefix for commands that may start a session server. Defaults to a systemd scope under systemd.
     launcher: Option<Vec<String>>,
     presets: Vec<PresetSection>,
@@ -45,6 +51,17 @@ struct TmuxSection {
 struct HerdrSection {
     /// Naming it lists herdr sessions even without a herdr preset.
     program: Option<String>,
+}
+
+/// Files that operators send from their browser.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct UploadsSection {
+    /// On unless this says otherwise.
+    enabled: Option<bool>,
+    max_size_mb: Option<u64>,
+    /// Where to keep them [default: ~/.cache/turtty/uploads]
+    directory: Option<String>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -71,6 +88,8 @@ struct PresetSection {
 pub struct Config {
     pub max_role: Role,
     pub backends: Backends,
+    /// `None` if they are turned off.
+    pub uploads: Option<Uploads>,
 }
 
 impl Config {
@@ -130,9 +149,21 @@ impl File {
         let wants_herdr = presets.iter().any(|preset| matches!(preset.kind, PresetKind::Herdr));
         let program = self.herdr.program.or_else(|| wants_herdr.then(|| "herdr".into()));
         let herdr = program.map(|program| Herdr { program: program.into(), launcher });
+        let max_size = match self.uploads.max_size_mb.unwrap_or(MAX_UPLOAD_MB) {
+            megabytes @ 1..=1000 => megabytes * 1024 * 1024,
+            _ => return Err("uploads: max_size_mb must be 1 to 1000".into()),
+        };
+        let uploads = match self.uploads.enabled {
+            Some(false) => None,
+            _ => {
+                let directory = self.uploads.directory.as_deref().unwrap_or("~/.cache/turtty/uploads");
+                Some(Uploads { directory: expand_home(directory)?, max_size })
+            }
+        };
         Ok(Config {
             max_role: self.max_role.unwrap_or(Role::Operator),
             backends: Backends { tmux, herdr, presets },
+            uploads,
         })
     }
 }
@@ -201,6 +232,19 @@ mod tests {
         assert_eq!(backends, ["tmux", "herdr"]);
         assert!(config.backends.herdr.is_some());
         assert!(build("").unwrap().backends.herdr.is_none());
+    }
+
+    #[test]
+    fn uploads_are_limited_and_can_be_turned_off() {
+        let size = |text| build(text).unwrap().uploads.map(|uploads| uploads.max_size);
+        assert_eq!(size(""), Some(20 << 20));
+        assert_eq!(size("[uploads]\nmax_size_mb = 5"), Some(5 << 20));
+        assert_eq!(size("[uploads]\nenabled = false"), None);
+        let kept = build("[uploads]\ndirectory = '/srv/in'").unwrap().uploads.unwrap();
+        assert_eq!(kept.directory, PathBuf::from("/srv/in"));
+        assert!(build("[uploads]\ndirectory = 'relative'").is_err());
+        assert!(build("[uploads]\nmax_size_mb = 0").is_err());
+        assert!(build("[uploads]\nenable = false").is_err(), "a typo must not leave them on");
     }
 
     #[test]

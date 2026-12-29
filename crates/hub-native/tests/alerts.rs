@@ -116,7 +116,7 @@ impl World {
     /// Rings and returns whose browsers were told.
     async fn ring_at(&self, seen_by: &[&str], now: i64) -> Vec<String> {
         let seen_by = seen_by.iter().map(ToString::to_string).collect();
-        let bell = Bell { session: "tmux:$1@2".into(), name: "bu\nild".into(), seen_by };
+        let bell = Bell { session: "tmux:$1@2".into(), name: "bu\nild".into(), seen_by, text: None };
         self.hub.ring("m", &bell, now).await;
         let sent = std::mem::take(&mut *self.hub.live.sent.lock().unwrap());
         let mut told: Vec<_> =
@@ -149,9 +149,10 @@ fn decrypt(body: &[u8]) -> Value {
 #[tokio::test]
 async fn a_message_names_the_session_and_machine() {
     let world = World::new().await;
-    let bell = Bell { session: "tmux:$1@2".into(), name: "bu\nild".into(), seen_by: Vec::new() };
+    let mut bell =
+        Bell { session: "tmux:$1@2".into(), name: "bu\nild".into(), seen_by: Vec::new(), text: None };
     world.hub.ring("m", &bell, NOW).await;
-    let sent = world.hub.live.sent.lock().unwrap();
+    let sent = std::mem::take(&mut *world.hub.live.sent.lock().unwrap());
     let [request] = &sent[..] else { panic!("{sent:?}") };
     let expected =
         json!({ "machine": "m", "session": "tmux:$1@2", "title": "build", "body": "studio", "at": NOW });
@@ -159,6 +160,14 @@ async fn a_message_names_the_session_and_machine() {
     let header = |name| request.headers.iter().find(|(known, _)| *known == name).unwrap().1.as_str();
     assert!(header("authorization").starts_with("vapid t="));
     assert_eq!((header("content-encoding"), header("topic").len()), ("aes128gcm", 32));
+
+    bell.text = Some(format!("tests\u{1b} pass{}", "ế".repeat(5000)));
+    world.hub.ring("m", &bell, NOW).await;
+    let sent = std::mem::take(&mut *world.hub.live.sent.lock().unwrap());
+    assert!(sent[0].body.len() < 4096, "push services refuse more");
+    let message = decrypt(&sent[0].body);
+    assert_eq!(message["title"], "build · studio");
+    assert!(message["body"].as_str().unwrap().starts_with("tests passế"));
 }
 
 #[tokio::test]

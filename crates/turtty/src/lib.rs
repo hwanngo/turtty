@@ -9,3 +9,4 @@ mod pty;
 mod replay;
 pub mod service;
 pub mod transport;
+pub mod uploads;

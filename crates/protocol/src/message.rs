@@ -57,6 +57,27 @@ pub struct PresetInfo {
     pub backend: String,
 }
 
+/// What a service offers beyond version 0.1: windows, history and new names for tmux sessions, and
+/// uploads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Features {
+    /// Largest file it takes, in bytes. Zero if it takes none.
+    #[serde(default)]
+    pub max_upload: u64,
+}
+
+/// A window of a tmux session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowInfo {
+    /// Stable while the window exists, for example `@7`.
+    pub id: String,
+    /// The number people see.
+    pub index: u32,
+    pub name: String,
+    pub active: bool,
+    pub bell: bool,
+}
+
 /// Browser to service, relayed by the hub.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -73,6 +94,38 @@ pub enum BrowserMessage {
         request_id: u32,
         session: String,
     },
+    RenameSession {
+        request_id: u32,
+        session: String,
+        name: String,
+    },
+    ListWindows {
+        request_id: u32,
+        session: String,
+    },
+    /// Changes the window for everyone in the session.
+    SelectWindow {
+        request_id: u32,
+        session: String,
+        /// A [`WindowInfo::id`], `next` or `previous`.
+        window: String,
+    },
+    /// Reads the text of the current pane from its end. The first request, without `before`, takes
+    /// a copy that later ones continue, each with the `before` it was told.
+    ReadHistory {
+        request_id: u32,
+        session: String,
+        #[serde(default)]
+        before: Option<u64>,
+    },
+    /// Announces a file, whose bytes follow in [`crate::FrameKind::Upload`] frames once the service
+    /// reports progress. A connection sends one at a time; another one replaces it.
+    Upload {
+        request_id: u32,
+        name: String,
+        size: u64,
+    },
+    CancelUpload,
     Attach {
         request_id: u32,
         session: String,
@@ -100,8 +153,17 @@ impl BrowserMessage {
     /// The least privileged role allowed to send this message.
     pub fn required_role(&self) -> Role {
         match self {
-            Self::CreateSession { .. } | Self::CloseSession { .. } | Self::Resize { .. } => Role::Operator,
+            // History too, because it holds what happened before somebody was let in to watch.
+            Self::CreateSession { .. }
+            | Self::CloseSession { .. }
+            | Self::RenameSession { .. }
+            | Self::SelectWindow { .. }
+            | Self::ReadHistory { .. }
+            | Self::Upload { .. }
+            | Self::CancelUpload
+            | Self::Resize { .. } => Role::Operator,
             Self::ListSessions { .. }
+            | Self::ListWindows { .. }
             | Self::Attach { .. }
             | Self::Detach
             | Self::Leave
@@ -115,10 +177,18 @@ impl BrowserMessage {
             Self::ListSessions { request_id }
             | Self::CreateSession { request_id, .. }
             | Self::CloseSession { request_id, .. }
+            | Self::RenameSession { request_id, .. }
+            | Self::ListWindows { request_id, .. }
+            | Self::SelectWindow { request_id, .. }
+            | Self::ReadHistory { request_id, .. }
+            | Self::Upload { request_id, .. }
             | Self::Attach { request_id, .. } => Some(*request_id),
-            Self::Detach | Self::Leave | Self::Resize { .. } | Self::Ack { .. } | Self::SetVisible { .. } => {
-                None
-            }
+            Self::CancelUpload
+            | Self::Detach
+            | Self::Leave
+            | Self::Resize { .. }
+            | Self::Ack { .. }
+            | Self::SetVisible { .. } => None,
         }
     }
 }
@@ -143,6 +213,9 @@ pub enum ServiceMessage {
         request_id: u32,
         sessions: Vec<SessionInfo>,
         presets: Vec<PresetInfo>,
+        /// Missing from services older than 0.2.
+        #[serde(default)]
+        features: Option<Features>,
     },
     Created {
         request_id: u32,
@@ -150,6 +223,29 @@ pub enum ServiceMessage {
     },
     Closed {
         request_id: u32,
+    },
+    Renamed {
+        request_id: u32,
+    },
+    /// Also answers [`BrowserMessage::SelectWindow`].
+    Windows {
+        request_id: u32,
+        windows: Vec<WindowInfo>,
+    },
+    History {
+        request_id: u32,
+        text: String,
+        /// Where earlier text ends, or `None` if there is none.
+        before: Option<u64>,
+    },
+    /// The service has stored this many bytes. The browser may send [`crate::UPLOAD_WINDOW`] more.
+    UploadProgress {
+        request_id: u32,
+        received: u64,
+    },
+    Uploaded {
+        request_id: u32,
+        path: String,
     },
     /// Output continues at `offset`. If `reset`, the browser must clear its terminal first.
     /// Output below `live_from` is a replay, during which automatic terminal replies stay muted.
@@ -230,6 +326,9 @@ pub struct Bell {
     pub name: String,
     /// The principals who have it on their screen.
     pub seen_by: Vec<String>,
+    /// What `turtty notify` was told to say. Older hubs ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 #[cfg(test)]
@@ -256,11 +355,22 @@ mod tests {
             serde_json::to_string(&BrowserMessage::SetVisible { visible: false }).unwrap(),
             r#"{"type":"set_visible","visible":false}"#
         );
-        let bell = Bell { session: "tmux:$3@1".into(), name: "a".into(), seen_by: vec!["u".into()] };
+        let bell =
+            Bell { session: "tmux:$3@1".into(), name: "a".into(), seen_by: vec!["u".into()], text: None };
+        let json = r#"{"type":"bell","session":"tmux:$3@1","name":"a","seen_by":["u"]}"#;
+        assert_eq!(serde_json::to_string(&MachineMessage::Bell(bell.clone())).unwrap(), json);
+        assert_eq!(serde_json::from_str::<MachineMessage>(json).unwrap(), MachineMessage::Bell(bell));
+        let upload = BrowserMessage::Upload { request_id: 2, name: "a.png".into(), size: 3 };
         assert_eq!(
-            serde_json::to_string(&MachineMessage::Bell(bell)).unwrap(),
-            r#"{"type":"bell","session":"tmux:$3@1","name":"a","seen_by":["u"]}"#
+            serde_json::to_string(&upload).unwrap(),
+            r#"{"type":"upload","request_id":2,"name":"a.png","size":3}"#
         );
+        // From a service of version 0.1.
+        let sessions = r#"{"type":"sessions","request_id":1,"sessions":[],"presets":[]}"#;
+        let ServiceMessage::Sessions { features, .. } = serde_json::from_str(sessions).unwrap() else {
+            panic!()
+        };
+        assert_eq!(features, None);
         // From a service that does not report these yet.
         let session = r#"{"id":"a","name":"b","backend":"tmux","created_at":null,"attached":0}"#;
         let session: SessionInfo = serde_json::from_str(session).unwrap();
@@ -273,5 +383,9 @@ mod tests {
         let size = TermSize { cols: 80, rows: 24 };
         assert_eq!(BrowserMessage::Resize { size }.required_role(), Role::Operator);
         assert_eq!(BrowserMessage::Ack { offset: 0 }.required_role(), Role::Viewer);
+        let history = BrowserMessage::ReadHistory { request_id: 1, session: "a".into(), before: None };
+        assert_eq!(history.required_role(), Role::Operator);
+        let upload = BrowserMessage::Upload { request_id: 1, name: "a".into(), size: 1 };
+        assert_eq!(upload.required_role(), Role::Operator);
     }
 }

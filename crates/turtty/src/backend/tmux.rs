@@ -1,6 +1,7 @@
 use std::{collections::HashMap, ffi::OsString, path::Path};
 
-use protocol::{Role, SessionInfo, TermSize};
+use base64::prelude::{BASE64_URL_SAFE_NO_PAD, Engine as _};
+use protocol::{Role, SessionInfo, TermSize, WindowInfo};
 use tokio::process::Command;
 
 use super::{AttachCommand, AttachPlan, BackendError, ClientState, RungWindow, run};
@@ -20,6 +21,16 @@ fn too_old(version: &str) -> bool {
 /// where `!` is a bell.
 const SESSION_FORMAT: &str = "#{session_id}@#{session_created} #{session_attached} #{window_activity} \
      #{session_alerts} #{s/ /_/:pane_current_command} #{session_name}";
+
+/// Where `turtty notify` leaves its words: an option of the session, which every service that serves
+/// it reads along with the bells. The value is `<unique>.<text in base64url>`.
+const NOTICE: &str = "@turtty_notice";
+/// Characters of a notice that are kept.
+const MAX_NOTICE: usize = 300;
+
+/// Lines of history that are read, and bytes that are kept of them.
+const HISTORY_LINES: &str = "-50000";
+const MAX_HISTORY: usize = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct Tmux {
@@ -109,6 +120,10 @@ impl Tmux {
             "-a",
             "-F",
             "#{window_bell_flag} #{session_id}@#{session_created} #{window_id} #{session_name}",
+            ";",
+            "list-sessions",
+            "-F",
+            &format!("notice #{{session_id}}@#{{session_created}} #{{{NOTICE}}} #{{session_name}}"),
         ]);
         match run(command).await {
             Ok(output) => Ok(output.lines().filter_map(parse_rung).collect()),
@@ -117,11 +132,106 @@ impl Tmux {
         }
     }
 
-    pub async fn close(&self, session: &str) -> Result<(), BackendError> {
-        let id = tmux_id(session)?;
-        if !self.exists(session).await? {
-            return Err(BackendError::NotFound);
+    /// Leaves `text` for the services, in the session called `session` or else the one this process
+    /// runs in.
+    pub async fn notify(&self, session: Option<&str>, text: &str) -> Result<(), BackendError> {
+        let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let text: String = text.chars().filter(|c| !c.is_control()).take(MAX_NOTICE).collect();
+        if text.is_empty() {
+            return Err(BackendError::Invalid("there is nothing to say".into()));
         }
+        let (mut command, target) = match (session, std::env::var_os("TMUX_PANE")) {
+            (Some(name), _) => {
+                let sessions = self.list().await?;
+                let id = sessions.iter().find(|s| s.name == name).ok_or(BackendError::NotFound)?;
+                (self.command(), tmux_id(&id.id)?.into())
+            }
+            (None, Some(pane)) => {
+                let mut command = Command::new(&self.program);
+                command.arg("-u");
+                (command, pane)
+            }
+            (None, None) => {
+                return Err(BackendError::Invalid(
+                    "run this inside tmux, or name a session with --session".into(),
+                ));
+            }
+        };
+        let mut unique = [0; 6];
+        getrandom::fill(&mut unique).map_err(|error| BackendError::Failed(error.to_string()))?;
+        let encode = |bytes: &[u8]| BASE64_URL_SAFE_NO_PAD.encode(bytes);
+        let value = format!("{}.{}", encode(&unique), encode(text.as_bytes()));
+        command.args(["set-option", "-t"]).arg(target).args([NOTICE, &value]);
+        run(command).await.map(drop)
+    }
+
+    /// `name` must already be validated.
+    pub async fn rename(&self, session: &str, name: &str) -> Result<(), BackendError> {
+        let id = self.existing(session).await?;
+        let mut command = self.command();
+        command.args(["rename-session", "-t", id, "--", name]);
+        match run(command).await {
+            Err(BackendError::Failed(message)) if message.contains("duplicate session") => {
+                Err(BackendError::AlreadyExists)
+            }
+            result => result.map(drop),
+        }
+    }
+
+    pub async fn windows(&self, session: &str) -> Result<Vec<WindowInfo>, BackendError> {
+        let id = self.existing(session).await?;
+        let mut command = self.command();
+        command.args([
+            "list-windows",
+            "-t",
+            id,
+            "-F",
+            "#{window_id} #{window_index} #{window_active} #{window_bell_flag} #{window_name}",
+        ]);
+        Ok(run(command).await?.lines().filter_map(parse_window).collect())
+    }
+
+    /// `window` is an ID, `next` or `previous`.
+    pub async fn select_window(&self, session: &str, window: &str) -> Result<(), BackendError> {
+        let id = self.existing(session).await?;
+        let mut command = self.command();
+        match window {
+            "next" => command.args(["next-window", "-t", id]),
+            "previous" => command.args(["previous-window", "-t", id]),
+            _ if window.strip_prefix('@').is_some_and(is_number) => {
+                command.args(["select-window", "-t", &format!("{id}:{window}")])
+            }
+            _ => return Err(BackendError::NotFound),
+        };
+        match run(command).await {
+            // There is only one.
+            Err(BackendError::Failed(message))
+                if message.contains("no next window") || message.contains("no previous window") =>
+            {
+                Ok(())
+            }
+            Err(BackendError::Failed(message)) if message.contains("can't find window") => {
+                Err(BackendError::NotFound)
+            }
+            result => result.map(drop),
+        }
+    }
+
+    /// The text of the current pane with its history, without colours. Wrapped lines are joined.
+    pub async fn history(&self, session: &str) -> Result<String, BackendError> {
+        let id = self.existing(session).await?;
+        let mut command = self.command();
+        command.args(["capture-pane", "-p", "-J", "-S", HISTORY_LINES, "-t", &format!("{id}:")]);
+        Ok(tidy(&run(command).await?))
+    }
+
+    async fn existing<'a>(&self, session: &'a str) -> Result<&'a str, BackendError> {
+        let id = tmux_id(session)?;
+        if self.exists(session).await? { Ok(id) } else { Err(BackendError::NotFound) }
+    }
+
+    pub async fn close(&self, session: &str) -> Result<(), BackendError> {
+        let id = self.existing(session).await?;
         let mut command = self.command();
         command.args(["kill-session", "-t", id]);
         run(command).await.map(drop)
@@ -132,10 +242,7 @@ impl Tmux {
     }
 
     pub async fn plan_attach(&self, session: &str, role: Role) -> Result<AttachPlan, BackendError> {
-        let id = tmux_id(session)?;
-        if !self.exists(session).await? {
-            return Err(BackendError::NotFound);
-        }
+        let id = self.existing(session).await?;
         let mut args = self.server_args.clone();
         // `-E`, or tmux would replace the session's `SSH_AUTH_SOCK`, `DISPLAY` and the like with the
         // service's own.
@@ -215,9 +322,46 @@ fn parse_session(line: &str) -> Option<SessionInfo> {
 }
 
 fn parse_rung(line: &str) -> Option<RungWindow> {
-    let mut fields = line.strip_prefix("1 ")?.splitn(3, ' ');
+    let (kind, rest) = line.split_once(' ')?;
+    let mut fields = rest.splitn(3, ' ');
     let session = format!("{ID_PREFIX}{}", fields.next()?);
-    Some(RungWindow { session, window: fields.next()?.to_owned(), name: fields.next()?.to_owned() })
+    let (window, name) = (fields.next()?.to_owned(), fields.next()?.to_owned());
+    let text = match kind {
+        "1" => None,
+        // Empty in sessions without one.
+        "notice" => {
+            let text = BASE64_URL_SAFE_NO_PAD.decode(window.split_once('.')?.1).ok()?;
+            Some(String::from_utf8(text).ok()?)
+        }
+        _ => return None,
+    };
+    Some(RungWindow { session, window, name, text })
+}
+
+fn parse_window(line: &str) -> Option<WindowInfo> {
+    let mut fields = line.splitn(5, ' ');
+    Some(WindowInfo {
+        id: fields.next().filter(|id| id.starts_with('@'))?.to_owned(),
+        index: fields.next()?.parse().ok()?,
+        active: fields.next()? == "1",
+        bell: fields.next()? == "1",
+        name: fields.next()?.to_owned(),
+    })
+}
+
+/// Drops the blanks at the end of lines and of the text, and what is too long at its start.
+fn tidy(text: &str) -> String {
+    let mut lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+    while lines.last().is_some_and(|line| line.is_empty()) {
+        lines.pop();
+    }
+    let mut text = lines.join("\n");
+    if text.len() > MAX_HISTORY {
+        let cut = text.ceil_char_boundary(text.len() - MAX_HISTORY);
+        let line = text[cut..].find('\n').map_or(cut, |end| cut + end + 1);
+        text.drain(..line);
+    }
+    text
 }
 
 /// Parses `width height status`, adding the status lines that sit outside the window.
@@ -296,5 +440,20 @@ mod tests {
             ("tmux:$3@1700000000", "@7", "my: session")
         );
         assert_eq!(parse_rung("0 $3@1700000000 @7 quiet"), None);
+        let notice = parse_rung("notice $3@1700000000 abc.eG9uZyBy4buTaQ my: session").unwrap();
+        assert_eq!((notice.text.as_deref(), notice.name.as_str()), (Some("xong rồi"), "my: session"));
+        assert_eq!(parse_rung("notice $3@1700000000  my: session"), None);
+        let window = parse_window("@7 2 1 0 my window").unwrap();
+        assert_eq!((window.id.as_str(), window.index, window.name.as_str()), ("@7", 2, "my window"));
+        assert_eq!((window.active, window.bell), (true, false));
+    }
+
+    #[test]
+    fn history_is_trimmed_and_keeps_its_end() {
+        assert_eq!(tidy("a  \n\n  b \n\n  \n"), "a\n\n  b");
+        assert_eq!(tidy("\n"), "");
+        let long = "é line\n".repeat(MAX_HISTORY / 4);
+        let kept = tidy(&long);
+        assert!(kept.len() <= MAX_HISTORY && kept.starts_with("é line\n") && kept.ends_with("é line"));
     }
 }
