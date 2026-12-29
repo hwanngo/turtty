@@ -115,6 +115,55 @@ for (const [locale, t] of Object.entries(languages)) {
   });
 }
 
+const asking: Record<string, BrowserContextOptions> = {
+  "small phone": { ...touch, viewport: { width: 320, height: 568 } },
+  "phone on its side, dark": { ...touch, viewport: { width: 844, height: 390 }, colorScheme: "dark" },
+  "tablet upright, dark": { ...touch, viewport: { width: 820, height: 1180 }, colorScheme: "dark" },
+  laptop: { viewport: { width: 1280, height: 720 } },
+};
+
+for (const [locale, t] of Object.entries(languages)) {
+  test(`what terminals ask fits every device in ${locale}`, async ({ owner, hub }) => {
+    test.setTimeout(90_000);
+    await newSession(owner, "asks");
+    hub.tmux("set-option", "-g", "mouse", "off");
+    hub.tmux("set-option", "-g", "set-clipboard", "on");
+    hub.tmux("set-option", "-as", "terminal-features", ",*:hyperlinks:clipboard");
+    const link = await owner.evaluate(() => location.hash);
+    await owner.goto("about:blank");
+    const text = `rm -rf ./build && make\n${"a long line of text ".repeat(120)}`;
+    for (const [name, options] of Object.entries(asking)) {
+      const page = await openDevice(owner, hub, { ...options, locale });
+      const check = async (screen: string) => {
+        await page.waitForTimeout(250);
+        await page.screenshot({ path: `test-results/devices/${locale}/${name}-${screen}.png` });
+        expect.soft(await problems(page, options.hasTouch ?? false), `${name}, ${screen}`).toEqual([]);
+      };
+      await page.goto(`${hub.origin}/${link}`);
+      await expect(terminal(page)).toHaveAttribute("data-state", "live");
+      const address = "https://login.evil.example/a/rather/long/path/that/goes/on?and=on&and=on";
+      await type(page, `clear; printf '\\033]8;;${address}\\033\\\\https://github.com\\033]8;;\\033\\\\\\n'`);
+      await expect(rows(page).locator("> div").first()).toHaveText(/^https:\/\/github\.com\s*$/);
+      const box = await rows(page).locator("> div").first().boundingBox();
+      if (!box) throw new Error("no first line");
+      // xterm.js looks for a link when the mouse moves.
+      await page.mouse.move(box.x + 30, box.y + 4);
+      await page.mouse.move(box.x + 50, box.y + box.height / 2);
+      await expect(terminal(page).locator(".xterm-cursor-pointer")).toHaveCount(1);
+      await page.mouse.click(box.x + 50, box.y + box.height / 2);
+      await expect(page.getByRole("dialog", { name: t.openLinkTitle })).toBeVisible();
+      await check("link");
+      await page.keyboard.press("Escape");
+      hub.tmux("set-buffer", "-w", text);
+      await expect(page.getByRole("button", { name: t.ignore })).toBeVisible();
+      hub.tmux("set-buffer", "-w", "newer");
+      await expect(page.getByRole("button", { name: t.showNewer })).toBeVisible();
+      await check("offer");
+      await page.context().close();
+    }
+  });
+}
+
 const crowded: Record<string, BrowserContextOptions> = {
   "small phone": { ...touch, viewport: { width: 320, height: 568 } },
   "phone, dark": { ...devices["Pixel 7"], colorScheme: "dark" },

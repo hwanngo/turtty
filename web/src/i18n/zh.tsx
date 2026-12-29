@@ -207,6 +207,8 @@ export const zh: Dictionary = {
   copy: "复制",
   ignore: "忽略",
   wantsToCopy: (count) => `会话想把 ${count} 个字符复制到你的剪贴板。`,
+  moreCharacters: (count) => `还有 ${count} 个字符`,
+  showNewer: "显示较新的文本",
   noCopying: "浏览器不允许复制。",
   noPasting: "浏览器不允许读取剪贴板。",
   terminalKeys: "终端按键",
@@ -215,6 +217,9 @@ export const zh: Dictionary = {
   selectText: "选择文本",
   selectTextDetail: "屏幕上的全部内容，以纯文本显示。",
   touchScrollHint: "要用触摸滚动，请在 tmux 中开启鼠标：set -g mouse on",
+  openLinkTitle: "打开此链接？",
+  openLinkDetail: (text) => <>终端显示的是“{text}”，但链接实际指向：</>,
+  openLink: "打开链接",
 
   errors: {
     "Cannot reach the hub. Check your connection.": "无法连接到 hub。请检查网络连接。",

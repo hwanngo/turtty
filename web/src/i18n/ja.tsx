@@ -214,6 +214,8 @@ export const ja: Dictionary = {
   copy: "コピー",
   ignore: "無視",
   wantsToCopy: (count) => `セッションが ${count} 文字をクリップボードにコピーしようとしています。`,
+  moreCharacters: (count) => `ほか ${count} 文字`,
+  showNewer: "新しいテキストを表示",
   noCopying: "ブラウザーがコピーを許可しませんでした。",
   noPasting: "ブラウザーがクリップボードの読み取りを許可しませんでした。",
   terminalKeys: "ターミナルのキー",
@@ -222,6 +224,9 @@ export const ja: Dictionary = {
   selectText: "テキストを選択",
   selectTextDetail: "画面の内容すべてを、プレーンテキストで表示します。",
   touchScrollHint: "タッチでスクロールするには、tmux でマウスを有効にしてください: set -g mouse on",
+  openLinkTitle: "このリンクを開きますか？",
+  openLinkDetail: (text) => <>ターミナルには「{text}」と表示されていますが、リンク先は次のとおりです:</>,
+  openLink: "リンクを開く",
 
   errors: {
     "Cannot reach the hub. Check your connection.": "ハブに接続できません。ネットワークを確認してください。",

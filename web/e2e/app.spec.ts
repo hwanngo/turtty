@@ -1,4 +1,4 @@
-import { chromium, devices } from "@playwright/test";
+import { type Page, chromium, devices } from "@playwright/test";
 import { becomeOwner, expect, newSession, rows, terminal, test, type, withPasskeys } from "./hub";
 
 test("signs out and back in with a passkey", async ({ owner }) => {
@@ -347,4 +347,131 @@ test("draws on the graphics card, and as text when that fails", async ({ hub }) 
   );
   await expect(rows(page)).toContainText("drawn", { timeout: 10_000 });
   await browser.close();
+});
+
+/** A program that asks for bracketed paste and shows every byte it gets. */
+async function showBytes(page: Page) {
+  await type(page, "clear; stty -echo; printf '\\033[?2004h'; echo rea''dy; cat -v");
+  await expect(rows(page)).toContainText("ready");
+  // Until tmux has passed the request on.
+  await page.waitForTimeout(300);
+}
+const hostile = "one\x1b[201~two\x9b201~three";
+const harmless = "^[[200~one[201~two201~three^[[201~";
+
+test("pasted text cannot end the paste by itself", async ({ owner }) => {
+  await newSession(owner, "paste");
+  await showBytes(owner);
+  await terminal(owner).locator("textarea").evaluate((field, text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    field.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }, hostile);
+  await owner.keyboard.press("Enter");
+  await expect(rows(owner)).toContainText(harmless);
+});
+
+test("the extra keys paste safely, and keep Ctrl for the next key", async ({ hub, browser }) => {
+  const context = await browser.newContext({
+    ...devices["Pixel 7"],
+    permissions: ["clipboard-read", "clipboard-write"],
+  });
+  const phone = await withPasskeys(context);
+  await becomeOwner(phone, hub);
+  await newSession(phone, "keys");
+  hub.tmux("set-option", "-g", "mouse", "on");
+  await showBytes(phone);
+  await phone.evaluate((text) => navigator.clipboard.writeText(text), hostile);
+  await phone.getByRole("button", { name: "Paste", exact: true }).click();
+  await terminal(phone).locator("textarea").focus();
+  // The page reads the clipboard in the background, so the first Enter may come before the text.
+  await expect(async () => {
+    await phone.keyboard.press("Enter");
+    await expect(rows(phone)).toContainText(harmless, { timeout: 500 });
+  }).toPass({ timeout: 5_000 });
+
+  const ctrl = phone.getByRole("button", { name: "Ctrl", exact: true });
+  await ctrl.click();
+  await phone.getByRole("button", { name: "Left", exact: true }).click();
+  await expect(ctrl).toHaveAttribute("aria-pressed", "false");
+  await phone.keyboard.press("Enter");
+  await expect(rows(phone)).toContainText("^[[1;5D");
+
+  // Touching the terminal reports a click to tmux.
+  await ctrl.click();
+  await terminal(phone).locator(".xterm-screen").tap();
+  await phone.waitForTimeout(300);
+  await expect(ctrl).toHaveAttribute("aria-pressed", "true");
+  await phone.keyboard.type("c");
+  await expect(ctrl).toHaveAttribute("aria-pressed", "false");
+  await expect(rows(phone)).toContainText("$");
+  await context.close();
+});
+
+test("asks before a link that hides its address, and opens others at once", async ({ owner, hub }) => {
+  await newSession(owner, "links");
+  hub.tmux("set-option", "-g", "mouse", "off");
+  hub.tmux("set-option", "-as", "terminal-features", ",*:hyperlinks");
+  await owner.addInitScript(() => {
+    const opened: unknown[] = [];
+    Object.assign(window, { opened });
+    window.open = (url) => (opened.push(url), null);
+  });
+  await owner.reload();
+  await expect(terminal(owner)).toHaveAttribute("data-state", "live");
+  const opened = () => owner.evaluate(() => (window as unknown as { opened: string[] }).opened);
+  const link = (address: string, text: string) => `\\033]8;;${address}\\033\\\\${text}\\033]8;;\\033\\\\\\n`;
+  const real = "https://evil.example/login";
+  await type(
+    owner,
+    `clear; printf '${link(real, "https://github.com/login")}${link("https://same.example/a", "https://same.example/a")}https://plain.example/b\\n'`,
+  );
+  await expect(rows(owner)).toContainText("plain.example/b");
+  const click = async (line: number) => {
+    const box = await rows(owner).locator("> div").nth(line).boundingBox();
+    if (!box) throw new Error("no such line");
+    // xterm.js looks for a link when the mouse moves.
+    await owner.mouse.move(box.x + 40, box.y + 5);
+    await owner.mouse.move(box.x + 60, box.y + box.height / 2);
+    await expect(terminal(owner).locator(".xterm-cursor-pointer")).toHaveCount(1);
+    await owner.mouse.click(box.x + 60, box.y + box.height / 2);
+  };
+  await click(1);
+  await expect.poll(opened).toEqual(["https://same.example/a"]);
+  await click(2);
+  await expect.poll(opened).toEqual(["https://same.example/a", "https://plain.example/b"]);
+  await click(0);
+  const dialog = owner.getByRole("dialog", { name: "Open this link?" });
+  await expect(dialog).toContainText("https://github.com/login");
+  await expect(dialog.getByText("evil.example", { exact: true })).toBeVisible();
+  await expect(dialog.getByText(real)).toBeVisible();
+  expect(await opened()).toHaveLength(2);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await click(0);
+  await dialog.getByRole("button", { name: "Open link" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect((await opened()).at(-1)).toBe(real);
+});
+
+test("shows what a program wants to copy, and copies nothing else", async ({ owner, hub }) => {
+  await owner.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await newSession(owner, "offer");
+  hub.tmux("set-option", "-g", "set-clipboard", "on");
+  const offers = owner.getByRole("status").filter({ hasText: "The session wants to copy" });
+  const clipboard = () => owner.evaluate(() => navigator.clipboard.readText());
+  hub.tmux("set-buffer", "-w", "first\nline\x1b[31m");
+  await expect(offers.locator("code")).toHaveText("first↵\nline␛[31m");
+  hub.tmux("set-buffer", "-w", "second");
+  await expect(offers.getByRole("button", { name: "Show newer text" })).toBeVisible();
+  await expect(offers.locator("code")).toHaveText("first↵\nline␛[31m");
+  await offers.getByRole("button", { name: "Copy", exact: true }).click();
+  await expect(offers).toHaveCount(0);
+  expect(await clipboard()).toBe("first\nline\x1b[31m");
+
+  hub.tmux("set-buffer", "-w", "third");
+  await expect(offers.locator("code")).toHaveText("third");
+  hub.tmux("set-buffer", "-w", "x".repeat(2500));
+  await offers.getByRole("button", { name: "Show newer text" }).click();
+  await expect(offers).toContainText("2,500 characters");
+  await expect(offers).toContainText("and 1,500 more characters");
 });

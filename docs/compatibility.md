@@ -37,7 +37,8 @@ Version 3.2 or later. Existing sessions appear in the web app, and new ones are 
 - **Viewers** never change the size and cannot type. They do see everything in the session.
 - **Mouse:** `set -g mouse on` lets you scroll and select panes. Hold Shift to select text in the browser instead, or Option on macOS.
 - **Session list:** shows the program in the front pane, the last output of the current window, and a dot when a window rang the bell. tmux clears the dot once somebody looks at that window. While a session is open anywhere, a bell in the window on screen leaves no dot, as it was seen; open tabs keep their own. The list refreshes every 10 seconds.
-- **Clipboard:** text copied inside tmux reaches the browser with `set -g set-clipboard on`. The page asks before it touches your clipboard. Programs can never read it.
+- **Clipboard:** text copied inside tmux reaches the browser with `set -g set-clipboard on`. The page shows the text and asks before it touches your clipboard. Programs can never read it. Pasted text loses its control characters, except tabs and line ends, so that it cannot act as if you had typed it.
+- **Links:** a program can give a link a text that is not its address. The page then shows the address and asks before it opens it.
 - **Keyboard:** ⌘K on macOS, or Ctrl+Shift+K elsewhere, opens a search for sessions, machines and actions, also while you type in a terminal.
 - **Text size**, theme and language are in the settings and kept per browser. Everything, terminals included, uses the colours of [Catppuccin](https://catppuccin.com): Latte when light, Mocha when dark. Terminals follow the app unless they are given a theme of their own. Text that would be hard to read on its background is made lighter or darker.
 - **Icons** from Nerd Fonts are included, so nothing has to be installed on the device you browse from.
@@ -107,7 +108,7 @@ Current versions of Chrome, Edge, Firefox and Safari. Passkey support requires C
 
 On touch devices:
 
-- A row of keys adds Esc, Tab, Ctrl, arrows, Paste, Page Up and more. Swipe it sideways for the rest. Tap Ctrl, then a letter; hold an arrow to repeat it.
+- A row of keys adds Esc, Tab, Ctrl, arrows, Paste, Page Up and more. Swipe it sideways for the rest. Tap Ctrl, then a letter or an arrow; hold an arrow to repeat it.
 - Swipe the terminal to scroll. This needs the mouse to be on in tmux, which recent versions do by themselves.
 - **Select text** shows the screen as plain text, to copy with the device's own selection.
 - Add the page to the home screen to use the whole display.

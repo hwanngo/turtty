@@ -1,10 +1,29 @@
-/** Turns one typed character into its Ctrl combination, as a hardware keyboard would. */
+/** Turns one typed character or arrow into its Ctrl combination, as a hardware keyboard would. */
 export function withControl(text: string): string {
+  // eslint-disable-next-line no-control-regex -- it is an escape sequence
+  const arrow = /^\x1b[[O]([A-D])$/.exec(text)?.[1];
+  if (arrow) return `\x1b[1;5${arrow}`;
   if (text.length !== 1) return text;
   if (text === " " || text === "@") return "\0";
   if (text === "?") return "\x7f";
   const code = text.toUpperCase().charCodeAt(0);
   return code >= 0x41 && code <= 0x5f ? String.fromCharCode(code & 0x1f) : text;
+}
+
+/** What the terminal says by itself: mouse and focus reports, and answers to a program's questions. */
+export const isReport = (data: string) => data.length > 1 && data.startsWith("\x1b") && withControl(data) === data;
+
+/** Without control characters: an escape sequence in copied text could end the paste and type a command. */
+export const cleanPaste = (text: string) => text.replace(/(?![\t\r\n])\p{Cc}/gu, "");
+
+/** Shows what would otherwise go unseen: control characters, line ends and marks that reorder text. */
+export function visible(text: string): string {
+  return text.replace(/(?!\t)[\p{Cc}\p{Cf}\u2028\u2029]/gu, (mark) => {
+    const code = mark.codePointAt(0) ?? 0;
+    if (mark === "\n") return "↵\n";
+    if (code < 0x20) return String.fromCodePoint(0x2400 + code);
+    return code === 0x7f ? "␡" : `<U+${code.toString(16).toUpperCase().padStart(4, "0")}>`;
+  });
 }
 
 export type Arrow = "up" | "down" | "left" | "right";

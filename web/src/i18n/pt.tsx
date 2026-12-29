@@ -232,6 +232,8 @@ export const pt: Dictionary = {
   copy: "Copiar",
   ignore: "Ignorar",
   wantsToCopy: (count) => `A sessão quer copiar ${count} caracteres para sua área de transferência.`,
+  moreCharacters: (count) => `e mais ${count} caracteres`,
+  showNewer: "Ver o texto mais recente",
   noCopying: "O navegador não permitiu copiar.",
   noPasting: "O navegador não permitiu ler a área de transferência.",
   terminalKeys: "Teclas do terminal",
@@ -240,6 +242,9 @@ export const pt: Dictionary = {
   selectText: "Selecionar texto",
   selectTextDetail: "Tudo o que está na tela, como texto simples.",
   touchScrollHint: "Para rolar com o dedo, ative o mouse no tmux: set -g mouse on",
+  openLinkTitle: "Abrir este link?",
+  openLinkDetail: (text) => <>O terminal mostra “{text}”, mas o link leva a:</>,
+  openLink: "Abrir link",
 
   errors: {
     "Cannot reach the hub. Check your connection.": "Não foi possível acessar o hub. Verifique sua conexão.",

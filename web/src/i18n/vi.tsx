@@ -226,6 +226,8 @@ export const vi: Dictionary = {
   copy: "Chép",
   ignore: "Bỏ qua",
   wantsToCopy: (count) => `Phiên muốn chép ${count} ký tự vào bộ nhớ tạm của bạn.`,
+  moreCharacters: (count) => `và ${count} ký tự nữa`,
+  showNewer: "Xem nội dung mới hơn",
   noCopying: "Trình duyệt không cho phép chép.",
   noPasting: "Trình duyệt không cho phép đọc bộ nhớ tạm.",
   terminalKeys: "Phím terminal",
@@ -234,6 +236,9 @@ export const vi: Dictionary = {
   selectText: "Chọn chữ",
   selectTextDetail: "Toàn bộ nội dung trên màn hình, dạng chữ thường.",
   touchScrollHint: "Để cuộn bằng ngón tay, hãy bật chuột trong tmux: set -g mouse on",
+  openLinkTitle: "Mở liên kết này?",
+  openLinkDetail: (text) => <>Terminal hiển thị “{text}”, nhưng liên kết dẫn tới:</>,
+  openLink: "Mở liên kết",
 
   errors: {
     "Cannot reach the hub. Check your connection.": "Không kết nối được tới hub. Hãy kiểm tra mạng.",

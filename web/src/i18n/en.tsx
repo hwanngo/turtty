@@ -238,6 +238,8 @@ export const en = {
   copy: "Copy",
   ignore: "Ignore",
   wantsToCopy: (count: string) => `The session wants to copy ${count} characters to your clipboard.`,
+  moreCharacters: (count: string) => `and ${count} more characters`,
+  showNewer: "Show newer text",
   noCopying: "The browser did not allow copying.",
   noPasting: "The browser did not allow reading the clipboard.",
   terminalKeys: "Terminal keys",
@@ -246,6 +248,9 @@ export const en = {
   selectText: "Select text",
   selectTextDetail: "Everything on the screen, as plain text.",
   touchScrollHint: "To scroll by touch, turn on the mouse in tmux: set -g mouse on",
+  openLinkTitle: "Open this link?",
+  openLinkDetail: (text: ReactNode) => <>The terminal shows “{text}”, but the link leads to:</>,
+  openLink: "Open link",
 
   /** Messages from the hub and the machines, by their English text. Empty here, full in every translation. */
   errors: {} as Record<string, string>,

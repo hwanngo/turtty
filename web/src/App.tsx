@@ -220,7 +220,7 @@ function Workspace({ user, version, onSignedOut }: { user: User; version: string
                   <a
                     href={key}
                     aria-current={key === active ? "page" : undefined}
-                    className="flex h-11 max-w-60 min-w-0 items-center gap-2 rounded-lg pl-3 text-sm mouse:h-8.5"
+                    className="flex h-11 max-w-60 min-w-11 items-center gap-2 rounded-lg pl-3 text-sm mouse:h-8.5"
                     title={t.sessionOn(name, where ?? "")}
                   >
                     <span className="truncate font-medium">{name}</span>

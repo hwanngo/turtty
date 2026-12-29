@@ -8,7 +8,18 @@ import { useDarkTerminal, usePrefs } from "../prefs";
 import { MachineSocket } from "../socket";
 import { Button, Dialog, Icon, Problem } from "../ui/kit";
 import { Attachment, type AttachmentState } from "./attachment";
-import { type Arrow, type PageKey, arrowKey, clipboardOffer, pageKey, safeLink, withControl } from "./keys";
+import {
+  type Arrow,
+  type PageKey,
+  arrowKey,
+  cleanPaste,
+  clipboardOffer,
+  isReport,
+  pageKey,
+  safeLink,
+  visible,
+  withControl,
+} from "./keys";
 import * as themes from "./theme";
 import { scrollByTouch } from "./touch";
 
@@ -26,7 +37,23 @@ interface Handle {
   fit: () => void;
   attachment: Attachment;
   send: (text: string) => void;
+  paste: (text: string) => void;
 }
+
+/** Text a program wants to copy. A newer one waits, or it could slip in just before the click. */
+interface Offer {
+  text: string;
+  newer?: string;
+}
+
+/** A link of a program whose text is not its address. */
+interface Link {
+  text: string;
+  address: string;
+}
+
+/** Characters of an offer that are shown. */
+const PREVIEW = 1000;
 
 interface Status {
   state: AttachmentState;
@@ -43,7 +70,8 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
   const control = useRef(false);
   const [status, setStatus] = useState<Status>({ state: { kind: "connecting" }, viewer: false });
   const [notice, setNotice] = useState<string | null>(null);
-  const [offer, setOffer] = useState<string | null>(null);
+  const [offer, setOffer] = useState<Offer | null>(null);
+  const [link, setLink] = useState<Link | null>(null);
   const [controlOn, setControlOn] = useState(false);
   const [screenText, setScreenText] = useState<string | null>(null);
   const [touchHint, setTouchHint] = useState<"unseen" | "shown" | "seen">("unseen");
@@ -73,7 +101,14 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
       // The room kept for the scroll bar. Fingers do not use one, and on a phone it costs a column.
       overviewRuler: { width: matchMedia("(pointer: coarse)").matches ? 1 : 8 },
       scrollback: 5000,
-      linkHandler: { activate: (_, uri) => openLink(uri) },
+      linkHandler: {
+        activate: (_, uri, { start, end }) => {
+          const text = terminal.buffer.active.getLine(start.y - 1)?.translateToString(true, start.x - 1, end.x) ?? "";
+          const address = safeLink(uri);
+          if (address === safeLink(text)) openLink(uri);
+          else if (address) setLink({ text, address });
+        },
+      },
     });
     const fit = new FitAddon();
     terminal.loadAddon(fit);
@@ -108,20 +143,31 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
     });
 
     terminal.onData((data) => {
-      const text = control.current ? withControl(data) : data;
-      if (control.current) {
-        control.current = false;
-        setControlOn(false);
-      }
-      send(text);
+      if (!control.current || isReport(data)) return send(data);
+      control.current = false;
+      setControlOn(false);
+      send(withControl(data));
     });
+    const paste = (text: string) => {
+      control.current = false;
+      setControlOn(false);
+      terminal.paste(cleanPaste(text));
+    };
+    // Before xterm.js, which would pass on whatever the clipboard holds.
+    const pasteEvent = (event: ClipboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      paste(event.clipboardData?.getData("text/plain") ?? "");
+    };
+    element.addEventListener("paste", pasteEvent, true);
     terminal.onBinary((data) => attachment.input(Uint8Array.from(data, (c) => c.charCodeAt(0))));
     terminal.onResize((size) => attachment.resized(size));
     terminal.onBell(() => {
       if (!attachment.replaying) bell.current();
     });
     terminal.parser.registerOscHandler(52, (data) => {
-      if (!attachment.replaying) setOffer((current) => clipboardOffer(data) ?? current);
+      const text = attachment.replaying ? null : clipboardOffer(data);
+      if (text !== null) setOffer((shown) => (shown && shown.text !== text ? { ...shown, newer: text } : { text }));
       return true;
     });
     terminal.attachCustomKeyEventHandler((event) => {
@@ -149,11 +195,12 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
       terminal.clearTextureAtlas();
     };
     document.fonts.addEventListener("loadingdone", remeasure);
-    handle.current = { terminal, attachment, send, fit: refit };
+    handle.current = { terminal, attachment, send, paste, fit: refit };
     return () => {
       handle.current = null;
       observer.disconnect();
       stopTouch();
+      element.removeEventListener("paste", pasteEvent, true);
       document.fonts.removeEventListener("loadingdone", remeasure);
       socket.close();
       attachment.dispose();
@@ -212,7 +259,8 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
   }, [active]);
 
   const press = (text: string) => {
-    handle.current?.send(text);
+    handle.current?.send(control.current ? withControl(text) : text);
+    holdControl(false);
     handle.current?.terminal.scrollToBottom();
   };
   const pressArrow = (arrow: Arrow) =>
@@ -230,7 +278,7 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
   };
   const paste = async () => {
     try {
-      handle.current?.terminal.paste(await navigator.clipboard.readText());
+      handle.current?.paste(await navigator.clipboard.readText());
     } catch {
       setNotice(t.noPasting);
     }
@@ -263,14 +311,15 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
           <Problem>{notice}</Problem>
         </Banner>
       )}
-      {offer !== null && (
+      {offer && (
         <Banner
+          roomy
           action={
             <>
               <Button
                 variant="primary"
                 onClick={() =>
-                  void navigator.clipboard.writeText(offer).then(
+                  void navigator.clipboard.writeText(offer.text).then(
                     () => setOffer(null),
                     () => setNotice(t.noCopying),
                   )
@@ -278,11 +327,23 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
               >
                 {t.copy}
               </Button>
+              {offer.newer !== undefined && (
+                <Button onClick={() => setOffer({ text: offer.newer ?? "" })}>{t.showNewer}</Button>
+              )}
               <Button onClick={() => setOffer(null)}>{t.ignore}</Button>
             </>
           }
         >
-          {t.wantsToCopy(offer.length.toLocaleString(locale))}
+          {t.wantsToCopy(offer.text.length.toLocaleString(locale))}
+          <code
+            tabIndex={0}
+            className="mt-1 block max-h-32 overflow-y-auto rounded-lg border border-line bg-page px-2 py-1 text-xs break-all whitespace-pre-wrap"
+          >
+            {visible(offer.text.slice(0, PREVIEW))}
+          </code>
+          {offer.text.length > PREVIEW && (
+            <span className="text-soft">{t.moreCharacters((offer.text.length - PREVIEW).toLocaleString(locale))}</span>
+          )}
         </Banner>
       )}
       {touchHint === "shown" && (
@@ -331,6 +392,27 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
           <Key onPress={() => pressPage("end")}>End</Key>
         </Keys>
       )}
+      {link && (
+        <Dialog title={t.openLinkTitle} onClose={() => setLink(null)}>
+          <p className="text-sm">{t.openLinkDetail(<strong className="wrap-anywhere">{visible(link.text)}</strong>)}</p>
+          <div className="rounded-lg border border-line bg-page px-3 py-2">
+            <p className="text-lg font-semibold break-all">{new URL(link.address).host}</p>
+            <p className="max-h-32 overflow-y-auto text-sm break-all text-soft">{link.address}</p>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button onClick={() => setLink(null)}>{t.cancel}</Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                openLink(link.address);
+                setLink(null);
+              }}
+            >
+              {t.openLink}
+            </Button>
+          </div>
+        </Dialog>
+      )}
       {screenText !== null && (
         <Dialog title={t.selectText} onClose={() => setScreenText(null)}>
           <p className="text-sm text-soft">{t.selectTextDetail}</p>
@@ -348,13 +430,21 @@ function openLink(uri: string) {
   if (link) window.open(link, "_blank", "noopener,noreferrer");
 }
 
-function Banner({ children, action, delayed }: { children: ReactNode; action?: ReactNode; delayed?: boolean }) {
+interface BannerProps {
+  children: ReactNode;
+  action?: ReactNode;
+  delayed?: boolean;
+  /** Buttons go below rather than squeeze the contents. */
+  roomy?: boolean;
+}
+
+function Banner({ children, action, delayed, roomy }: BannerProps) {
   return (
     <div
       role="status"
       className={`flex min-h-11 flex-wrap items-center gap-2 border-b border-line bg-panel px-3 py-1.5 text-sm mouse:min-h-9 ${delayed ? "appear-late" : ""}`}
     >
-      <span className="min-w-0 flex-1">{children}</span>
+      <div className={`flex-1 ${roomy ? "min-w-[min(20rem,100%)]" : "min-w-0"}`}>{children}</div>
       {action}
     </div>
   );
