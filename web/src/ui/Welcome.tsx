@@ -64,7 +64,7 @@ export function SignIn({ setup, onDone }: { setup: boolean; onDone: () => void }
   }
   return (
     <Card title={t.signInTitle}>
-      <Button variant="primary" disabled={busy} onClick={() => void run(signIn).then((ok) => ok && onDone())}>
+      <Button variant="primary" disabled={busy} onClick={() => void run(() => signIn()).then((ok) => ok && onDone())}>
         <Icon name="key" className="size-4.5" /> {t.signIn}
       </Button>
       <Problem>{error}</Problem>
@@ -204,7 +204,7 @@ export function Join({ code, state, onDone }: { code: string; state: HubState; o
         <p className="text-sm text-warn">{t.restoreWarning}</p>
       )}
       {invited && details.machine && (
-        <Button disabled={busy} onClick={() => void run(signIn).then((ok) => ok && onDone())}>
+        <Button disabled={busy} onClick={() => void run(() => signIn()).then((ok) => ok && onDone())}>
           {t.haveAccount}
         </Button>
       )}

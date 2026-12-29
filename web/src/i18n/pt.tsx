@@ -286,6 +286,8 @@ export const pt: Dictionary = {
       "Só parte do que você digitou chegou: o programa não está lendo.",
     "Too many terminals are open. Close some, also on your other devices.":
       "Há terminais demais abertos. Feche alguns, também nos seus outros dispositivos.",
+    "That passkey belongs to another account. Use one of yours.":
+      "Essa chave de acesso é de outra conta. Use uma das suas.",
     "Too many terminals are open on this machine.": "Há terminais demais abertos nesta máquina.",
     "Too many requests at once; try again in a moment.":
       "Solicitações demais ao mesmo tempo; tente de novo em instantes.",

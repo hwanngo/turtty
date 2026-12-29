@@ -254,6 +254,8 @@ export const zh: Dictionary = {
     "Only part of your input arrived: the program is not reading.": "只有部分输入已送达：程序没有在读取。",
     "Too many terminals are open. Close some, also on your other devices.":
       "打开的终端过多。请关闭一些，包括你其他设备上的终端。",
+    "That passkey belongs to another account. Use one of yours.":
+      "该通行密钥属于其他账户。请使用你自己的通行密钥。",
     "Too many terminals are open on this machine.": "这台机器上打开的终端过多。",
     "Too many requests at once; try again in a moment.": "同时请求过多，请稍后重试。",
     "One session provider is unavailable.": "有一个会话来源不可用。",

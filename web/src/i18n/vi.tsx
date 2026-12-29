@@ -276,6 +276,8 @@ export const vi: Dictionary = {
       "Chỉ một phần nội dung bạn gửi tới nơi vì chương trình không đọc kịp.",
     "Too many terminals are open. Close some, also on your other devices.":
       "Đang mở quá nhiều terminal. Hãy đóng bớt, kể cả trên các thiết bị khác của bạn.",
+    "That passkey belongs to another account. Use one of yours.":
+      "Passkey đó thuộc tài khoản khác. Hãy dùng passkey của bạn.",
     "Too many terminals are open on this machine.": "Máy này đang mở quá nhiều terminal.",
     "Too many requests at once; try again in a moment.": "Quá nhiều yêu cầu cùng lúc, hãy thử lại sau giây lát.",
     "One session provider is unavailable.": "Một nguồn phiên đang không khả dụng.",

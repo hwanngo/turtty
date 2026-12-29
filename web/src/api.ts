@@ -101,13 +101,16 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   throw new ApiError(response.status, failure?.error ?? "unknown", message);
 }
 
-/** Runs a change, asking for the passkey first if the last check is too old. */
+/** Runs a change, asking for this account's passkey first if the last check is too old. */
 async function verified<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (error) {
     if (!(error instanceof ApiError) || error.code !== "verification_required") throw error;
-    await signIn();
+    await signIn(true).catch((failure: unknown) => {
+      if (!(failure instanceof ApiError) || failure.code !== "wrong_account") throw failure;
+      throw new ApiError(failure.status, failure.code, "That passkey belongs to another account. Use one of yours.");
+    });
     return run();
   }
 }
@@ -130,9 +133,12 @@ async function ceremony<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
-export function signIn(): Promise<void> {
+/** `verify` only checks that the signed-in person is there; it never changes the account. */
+export function signIn(verify = false): Promise<void> {
   return ceremony(async () => {
-    const options = await request<{ publicKey: PublicKeyCredentialRequestOptionsJSON }>("POST", "login/start", {});
+    const options = await request<{ publicKey: PublicKeyCredentialRequestOptionsJSON }>("POST", "login/start", {
+      ...(verify && { verify }),
+    });
     const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(options.publicKey);
     const credential = (await navigator.credentials.get({ publicKey })) as PublicKeyCredential;
     await request("POST", "login/finish", credential.toJSON());

@@ -265,6 +265,8 @@ export const ja: Dictionary = {
       "入力の一部しか届きませんでした。プログラムが読み取っていません。",
     "Too many terminals are open. Close some, also on your other devices.":
       "開いているターミナルが多すぎます。ほかの端末のものも含めて、いくつか閉じてください。",
+    "That passkey belongs to another account. Use one of yours.":
+      "そのパスキーは別のアカウントのものです。ご自身のパスキーを使ってください。",
     "Too many terminals are open on this machine.": "このマシンで開いているターミナルが多すぎます。",
     "Too many requests at once; try again in a moment.": "同時リクエストが多すぎます。少し待ってからやり直してください。",
     "One session provider is unavailable.": "セッションの提供元の 1 つが利用できません。",

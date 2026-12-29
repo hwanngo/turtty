@@ -1,3 +1,5 @@
+import { DatabaseSync } from "node:sqlite";
+import { join } from "node:path";
 import { type Page, chromium, devices } from "@playwright/test";
 import { becomeOwner, expect, newSession, rows, terminal, test, type, withPasskeys } from "./hub";
 
@@ -512,4 +514,51 @@ test("says when too many terminals are open", async ({ owner, hub }) => {
   await owner.evaluate(() => (window as unknown as { sockets: WebSocket[] }).sockets.forEach((socket) => socket.close()));
   await terminal(owner).getByRole("button", { name: "Reconnect" }).click();
   await expect(terminal(owner)).toHaveAttribute("data-state", "live");
+});
+
+/** Leaves the browser signed in as a guest, with the owner's passkey still on the device. */
+async function becomeGuest(page: Page) {
+  await page.getByRole("navigation").getByRole("link", { name: /^Online/ }).click();
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  await page.getByRole("button", { name: "Create an invitation link" }).click();
+  const link = await page.locator("dialog code").innerText();
+  await page.context().clearCookies();
+  await page.goto("about:blank");
+  await page.goto(link);
+  await page.getByLabel("Your name").fill("Guest");
+  await page.getByRole("button", { name: "Create a passkey" }).click();
+  await expect(page.getByRole("navigation")).toBeVisible();
+  await page.getByRole("button", { name: "Settings" }).click();
+}
+const signedInAs = (page: Page) =>
+  page.evaluate(async () => ((await (await fetch("/api/state")).json()) as { user: { name: string } | null }).user?.name);
+
+test("says so when the passkey of another account was used to verify", async ({ owner }) => {
+  await becomeGuest(owner);
+  const started: unknown[] = [];
+  const refuse = (error: string) => ({ status: 403, json: { error, message: "refused" } });
+  await owner.route("**/api/codes", (route) => route.fulfill(refuse("verification_required")));
+  await owner.route("**/api/login/start", (route) => {
+    started.push(route.request().postDataJSON());
+    return route.continue();
+  });
+  await owner.route("**/api/login/finish", (route) => route.fulfill(refuse("wrong_account")));
+  await owner.getByRole("button", { name: "Add a device" }).click();
+  await expect(owner.getByText("That passkey belongs to another account. Use one of yours.")).toBeVisible();
+  expect(started).toEqual([{ verify: true }]);
+  await expect(owner.locator("dialog")).toHaveCount(0);
+});
+
+// Needs a hub that knows `verify`. Until then, the owner's passkey takes over the guest's page.
+test.fixme("verifying with the passkey of another account changes nothing", async ({ owner, hub }) => {
+  await becomeGuest(owner);
+  // The last check was too long ago.
+  const database = new DatabaseSync(join(hub.dir, "data/hub.sqlite"));
+  database.exec("UPDATE sessions SET verified_at = 0");
+  database.close();
+  // Of the two passkeys on this device, the browser takes the owner's.
+  await owner.getByRole("button", { name: "Add a device" }).click();
+  await expect(owner.getByText("That passkey belongs to another account. Use one of yours.")).toBeVisible();
+  await expect(owner.locator("dialog")).toHaveCount(0);
+  expect(await signedInAs(owner)).toBe("Guest");
 });
