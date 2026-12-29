@@ -167,6 +167,7 @@ export const zh: Dictionary = {
     sign_in: "登录",
     sign_out: "退出登录",
   },
+  changedBy: (name) => `操作者：${name}`,
 
   tagline: ["你的 tmux 会话，", "任何浏览器都能打开"],
   noOwner: "此 hub 还没有所有者",

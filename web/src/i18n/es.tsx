@@ -188,6 +188,7 @@ export const es: Dictionary = {
     sign_in: "Inició sesión",
     sign_out: "Cerró sesión",
   },
+  changedBy: (name) => `por ${name}`,
 
   tagline: ["Tus sesiones de tmux,", "desde cualquier navegador"],
   noOwner: "Este hub aún no tiene propietario",

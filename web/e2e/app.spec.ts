@@ -651,16 +651,16 @@ test("says so when the passkey of another account was used to verify", async ({ 
   await expect(owner.locator("dialog")).toHaveCount(0);
 });
 
-// Needs a hub that knows `verify`. Until then, the owner's passkey takes over the guest's page.
-test.fixme("verifying with the passkey of another account changes nothing", async ({ owner, hub }) => {
+test("verifying keeps the account, although the device has a passkey of another one", async ({ owner, hub }) => {
   await becomeGuest(owner);
-  // The last check was too long ago.
   const database = new DatabaseSync(join(hub.dir, "data/hub.sqlite"));
+  // The last check was too long ago.
   database.exec("UPDATE sessions SET verified_at = 0");
-  database.close();
-  // Of the two passkeys on this device, the browser takes the owner's.
+  // The browser is offered only the guest's passkey, and would otherwise take the owner's.
   await owner.getByRole("button", { name: "Add a device" }).click();
-  await expect(owner.getByText("That passkey belongs to another account. Use one of yours.")).toBeVisible();
-  await expect(owner.locator("dialog")).toHaveCount(0);
+  await expect(owner.locator("dialog code")).toContainText("/#/join/");
+  const codes = "SELECT u.name FROM codes c JOIN users u ON u.id = c.user_id WHERE c.kind = 'device'";
+  expect(database.prepare(codes).all().map((row) => row.name)).toEqual(["Guest"]);
+  database.close();
   expect(await signedInAs(owner)).toBe("Guest");
 });

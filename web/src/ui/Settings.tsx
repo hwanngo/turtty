@@ -6,6 +6,7 @@ import { type PushState, forgetPush, pushState, turnOffPush, turnOnPush } from "
 import { inviteLink } from "./Dialogs";
 import { List, Page, Row, Section } from "./Page";
 import { Avatar, Badge, Button, Choice, Confirm, CopyText, Dialog, Problem, Select, When, useAction } from "./kit";
+import { activityDetail } from "./activity";
 import { PendingInvites } from "./PendingInvites";
 import { useLoad } from "./useLoad";
 
@@ -312,7 +313,7 @@ function Activity() {
             <span className="min-w-0 flex-1">
               {t.actions[entry.action] ?? entry.action}
               <span className="text-soft">
-                {[entry.detail, entry.machine, entry.user].filter(Boolean).map((part) => ` · ${part}`)}
+                {[activityDetail(entry, t), entry.machine, entry.user].filter(Boolean).map((part) => ` · ${part}`)}
               </span>
             </span>
             <span className="text-soft">

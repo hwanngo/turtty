@@ -171,6 +171,7 @@ export const ja: Dictionary = {
     sign_in: "サインイン",
     sign_out: "サインアウト",
   },
+  changedBy: (name) => `変更者: ${name}`,
 
   tagline: ["あなたの tmux を、", "どのブラウザーからでも"],
   noOwner: "このハブにはまだオーナーがいません",

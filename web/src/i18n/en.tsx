@@ -193,6 +193,7 @@ export const en = {
     sign_in: "Signed in",
     sign_out: "Signed out",
   } as Record<string, string>,
+  changedBy: (name: string) => `by ${name}`,
 
   // Signing in
   tagline: ["Your tmux sessions,", "from any browser"] as [string, string],

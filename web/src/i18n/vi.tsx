@@ -184,6 +184,7 @@ export const vi: Dictionary = {
     sign_in: "Đã đăng nhập",
     sign_out: "Đã đăng xuất",
   },
+  changedBy: (name) => `bởi ${name}`,
 
   tagline: ["Phiên tmux của bạn,", "từ mọi trình duyệt"],
   noOwner: "Hub này chưa có chủ sở hữu",
