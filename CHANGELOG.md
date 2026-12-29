@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased
+
+Security
+
+- Pasted text can no longer act as if it was typed: control characters are removed
+- Before a program's text is copied, or a link opened that hides its address, the page shows what it really is
+- Confirming with a passkey never switches to another account
+- A direct hub disconnects whoever stops reading for 30 seconds, so strangers cannot fill its memory
+- Codes are stored only as hashes, also while a registration is in progress
+
+New
+
+- A machine that runs a hub also serves the other hubs it is paired with, and `turtty agent` skips a hub that is already served
+- Support for screen readers, in Settings
+- `--client-address-header` gives everyone behind a proxy limits of their own
+- Activity shows who changed or removed a role
+
+Fixed
+
+- Signing in with Safari on `http://localhost`. Browsers that are signed in there have to sign in once more
+- `turtty service install agent` no longer replaces a hub without `--replace`
+- `turtty pair` no longer uses up a code when the address is wrong; hub and machine both need this version
+- A machine connects although its network's IPv6 leads nowhere
+- A notification opens its session also after signing in
+- A detached terminal stays detached, and the page says when too many are open
+- Ctrl on phones works with the arrows and is not lost when the terminal is touched
+- Settings no longer get lost with several tabs, and tabs of ended sessions keep their names
+- The log on macOS no longer grows without limit
+- `turtty service install` passes on `TMUX_TMPDIR`
+
+The setup guide now covers backups more precisely, and how to go back to an earlier version.
+
 ## 0.1.0 (2026-12-28)
 
 First version.
