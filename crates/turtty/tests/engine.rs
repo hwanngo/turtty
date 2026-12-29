@@ -616,7 +616,11 @@ async fn a_hidden_terminal_gets_output_rarely_and_loses_none() {
     hub.read_until(1, &mut offset, "ready", true).await;
 
     hub.send(1, BrowserMessage::SetVisible { visible: false }).await;
-    hub.input(1, "while :; do echo tick; sleep 0.02; done\r").await;
+    // Not interrupted with Ctrl+C, which a shell sometimes loses between two commands of a loop.
+    let dir = tempfile::tempdir().unwrap();
+    let stop = dir.path().join("stop");
+    let ticking = format!("while [ ! -e {} ]; do echo tick; sleep 0.02; done\r", stop.display());
+    hub.input(1, &ticking).await;
     let (end, mut frames) = (Instant::now() + Duration::from_secs(3), 0);
     while let Ok(Some(frame)) = timeout_at(end, hub.data.recv()).await {
         assert_eq!(frame.offset, offset, "output must be contiguous");
@@ -627,9 +631,9 @@ async fn a_hidden_terminal_gets_output_rarely_and_loses_none() {
     assert!((1..=5).contains(&frames), "{frames} frames in 3 seconds");
 
     hub.send(1, BrowserMessage::SetVisible { visible: true }).await;
-    hub.input(1, "\x03").await;
     hub.input(1, "echo ba''ck\r").await;
     let shown = Instant::now();
+    std::fs::write(&stop, "").unwrap();
     hub.read_until(1, &mut offset, "back", true).await;
     assert!(shown.elapsed() < Duration::from_millis(900), "took {:?}", shown.elapsed());
 }
