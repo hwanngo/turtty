@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Terminals use CaskaydiaCove Nerd Font Mono on every device, without installing it. Lines are high enough for stacked accents, as in Vietnamese
+
 ## 0.1.1 (2026-12-29)
 
 Security

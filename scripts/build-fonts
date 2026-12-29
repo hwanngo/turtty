@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Builds the fonts in web/src/fonts from SymbolsNerdFontMono-Regular.ttf (Nerd Fonts 3.5.1).
+"""Builds the fonts in web/src/fonts from "CaskaydiaCove Nerd Font Mono" (Nerd Fonts 3.5.1).
 
-Usage: scripts/build-fonts <ttf>        needs: pip install fonttools brotli
+Usage: scripts/build-fonts <folder>        needs: pip install fonttools brotli
 
-Icons keep their shape; index.css sets their size. Powerline separators have to meet the
-neighbouring cells, so they are stretched to one cell of a typical monospace font.
+The folder holds the four files CaskaydiaCoveNerdFontMono-*.ttf. Text comes in four styles. Icons and
+Powerline separators look the same in all of them, so they are taken once, into files of their own
+that browsers load only when needed. The ranges have to match those in web/src/index.css.
+
+The font claims less height than its stacked accents take, as in Ắ and Ễ, and terminals cut off what
+does not fit. Lines are made high enough for them here, and the separators as high as the lines.
 """
 
 import pathlib
@@ -15,40 +19,58 @@ from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
 
-SEPARATORS = range(0xE0B0, 0xE0D8)
-CELL = (0.61, -0.26, 0.96)  # width, bottom and top in em
 FONTS = pathlib.Path(__file__).parent.parent / "web/src/fonts"
+ASCENT = 2256  # of 2048 units per em; the font itself says 1900
+STYLES = {"Regular": "text", "Bold": "text-bold", "Italic": "text-italic", "BoldItalic": "text-bold-italic"}
 
 
-def build(source, name, keep, change=None):
-    font = TTFont(source)
-    options = subset.Options(flavor="woff2", layout_features=[], glyph_names=False, notdef_outline=False)
-    subsetter = subset.Subsetter(options)
-    subsetter.populate(unicodes=[code for code in font.getBestCmap() if keep(code)])
-    subsetter.subset(font)
-    if change:
-        change(font)
-    subset.save_font(font, str(FONTS / name), options)
+def separator(code):
+    return 0xE0B0 <= code <= 0xE0D7
+
+
+def icon(code):
+    power = 0x23FB <= code <= 0x23FE or code == 0x2B58
+    return power or (0xE000 <= code <= 0xF8FF and not separator(code)) or 0xF0000 <= code <= 0xF1AFF
+
+
+def text(code):
+    return not icon(code) and not separator(code)
+
+
+def raise_lines(font):
+    font["hhea"].ascent = font["OS/2"].sTypoAscender = font["OS/2"].usWinAscent = ASCENT
 
 
 def stretch(font):
-    em, glyphs, metrics = font["head"].unitsPerEm, font["glyf"], font["hmtx"]
-    names = font.getBestCmap()
+    glyphs, names = font["glyf"], font.getBestCmap()
     model = glyphs[names[0xE0B0]]
-    width, bottom, top = (value * em for value in CELL)
-    across = width / (model.xMax - model.xMin)
-    up = (top - bottom) / (model.yMax - model.yMin)
-    matrix = (across, 0, 0, up, 0, bottom - model.yMin * up)
+    up = (ASCENT - model.yMin) / (model.yMax - model.yMin)
+    matrix = (1, 0, 0, up, 0, model.yMin * (1 - up))
     drawn = {}
-    for name in names.values():
+    for name in set(names.values()):
         pen = TTGlyphPen(None)
         font.getGlyphSet()[name].draw(TransformPen(pen, matrix))
         drawn[name] = pen.glyph()
     for name, glyph in drawn.items():
         glyphs[name] = glyph
         glyph.recalcBounds(glyphs)
-        metrics[name] = (round(width), glyph.xMin if glyph.numberOfContours else 0)
 
 
-build(sys.argv[1], "icons.woff2", lambda code: code not in SEPARATORS)
-build(sys.argv[1], "separators.woff2", lambda code: code in SEPARATORS, stretch)
+def build(style, name, keep):
+    font = TTFont(pathlib.Path(sys.argv[1]) / f"CaskaydiaCoveNerdFontMono-{style}.ttf")
+    # Accents are placed, but nothing is joined: a ligature would not keep to the terminal's cells.
+    options = subset.Options(flavor="woff2", layout_features=["ccmp", "mark", "mkmk"], glyph_names=False)
+    options.drop_tables += ["PfEd"]
+    subsetter = subset.Subsetter(options)
+    subsetter.populate(unicodes=[code for code in font.getBestCmap() if keep(code)])
+    subsetter.subset(font)
+    raise_lines(font)
+    if keep is separator:
+        stretch(font)
+    subset.save_font(font, str(FONTS / f"{name}.woff2"), options)
+
+
+for style, name in STYLES.items():
+    build(style, name, text)
+build("Regular", "icons", icon)
+build("Regular", "separators", separator)

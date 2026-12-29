@@ -44,7 +44,7 @@ Version 3.2 or later. Existing sessions appear in the web app, and new ones are 
 - **Keyboard:** ⌘K on macOS, or Ctrl+Shift+K elsewhere, opens a search for sessions, machines and actions, also while you type in a terminal.
 - **Text size**, theme and language are in the settings and kept per browser. Everything, terminals included, uses the colours of [Catppuccin](https://catppuccin.com): Latte when light, Mocha when dark. Terminals follow the app unless they are given a theme of their own. Text that would be hard to read on its background is made lighter or darker.
 - **Screen readers:** turn on *Screen reader support* in the settings. New output is then announced, and the lines on screen can be read one by one. It is off by default, because it gives the browser more to do. It is tested for what it hands to the browser, not yet with a screen reader.
-- **Icons** from Nerd Fonts are included, so nothing has to be installed on the device you browse from.
+- **Font:** terminals use CaskaydiaCove Nerd Font Mono. It is included with its icons, so nothing has to be installed on the device you browse from. Ligatures are left out.
 - **Scrollback** belongs to tmux. The browser keeps only what it received since the terminal was opened.
 
 ### Other tmux servers

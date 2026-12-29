@@ -129,6 +129,24 @@ test("asks before a program fills the clipboard", async ({ owner }) => {
   await expect(owner.getByText("The session wants to copy")).toHaveCount(0);
 });
 
+test("terminals use the included font, and fill their room with it", async ({ owner }) => {
+  await newSession(owner, "font");
+  await type(owner, "clear; printf 'ti\\341\\272\\277ng \\033[1mbold\\033[0m \\033[3mitalic\\033[0m\\n'");
+  await expect(rows(owner)).toContainText("tiếng bold italic");
+  const styles = () =>
+    owner.evaluate(() =>
+      [...document.fonts]
+        .filter((font) => font.family.includes("CaskaydiaCove") && font.status === "loaded")
+        .map((font) => `${font.weight} ${font.style}`),
+    );
+  await expect.poll(styles).toEqual(["400 normal", "700 normal", "400 italic"]);
+  // A character is 1200/2048 em wide in this font. The text is 14 pixels high.
+  const screen = await owner.locator(".xterm-screen").boundingBox();
+  const columns = (screen?.width ?? 0) / ((14 * 1200) / 2048);
+  await type(owner, "clear; tput cols");
+  await expect.poll(async () => Math.abs(Number.parseInt((await rows(owner).innerText()).trim(), 10) - columns)).toBeLessThan(3);
+});
+
 test("draws prompt icons without an installed font, and loads them only when needed", async ({ owner }) => {
   await newSession(owner, "icons");
   const loaded = () =>

@@ -13,11 +13,35 @@
   }
 }
 
+/* The font of the terminals, without its icons. */
+@font-face {
+  font-family: "CaskaydiaCove Nerd Font Mono";
+  src: url("./fonts/text.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+}
+@font-face {
+  font-family: "CaskaydiaCove Nerd Font Mono";
+  src: url("./fonts/text-bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+}
+@font-face {
+  font-family: "CaskaydiaCove Nerd Font Mono";
+  src: url("./fonts/text-italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+}
+@font-face {
+  font-family: "CaskaydiaCove Nerd Font Mono";
+  src: url("./fonts/text-bold-italic.woff2") format("woff2");
+  font-weight: 700;
+  font-style: italic;
+}
 /* Icons that shells, editors and tmux themes print. Downloaded only when one is on screen. */
 @font-face {
   font-family: "Terminal Symbols";
   src: url("./fonts/icons.woff2") format("woff2");
-  size-adjust: 80%;
   unicode-range: U+23FB-23FE, U+2B58, U+E000-E0AF, U+E0D8-F8FF, U+F0000-F1AFF;
 }
 @font-face {
@@ -47,7 +71,7 @@
 
 @theme inline {
   --font-sans: "Hanken Grotesk Variable", ui-sans-serif, system-ui, "Terminal Symbols", sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
-  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "Terminal Symbols", monospace;
+  --font-mono: "CaskaydiaCove Nerd Font Mono", "Terminal Symbols", ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
   --color-page: var(--page);
   --color-panel: var(--panel);
   --color-raised: var(--raised);

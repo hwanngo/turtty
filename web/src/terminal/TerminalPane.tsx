@@ -63,8 +63,11 @@ interface Status {
   viewer: boolean;
 }
 
+const FONT = "CaskaydiaCove Nerd Font Mono";
 const fontFamily =
-  'ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "Terminal Symbols", monospace';
+  `"${FONT}", "Terminal Symbols", ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace`;
+// Ahead of the first terminal, which would otherwise start in another font and change its size.
+void document.fonts.load(`14px "${FONT}"`).catch(() => undefined);
 
 export function TerminalPane({ machine, session, active, onBell, onLeave, refused }: Props) {
   const container = useRef<HTMLDivElement>(null);
@@ -251,10 +254,12 @@ export function TerminalPane({ machine, session, active, onBell, onLeave, refuse
       setTouchHint((hint) => (hint === "unseen" ? "shown" : hint)),
     );
     // xterm.js remembers how wide each character was in the substitute font. Only a changed option clears that.
-    const remeasure = () => {
+    const remeasure = ({ fontfaces }: FontFaceSetLoadEvent) => {
       terminal.options.fontFamily = "monospace";
       terminal.options.fontFamily = fontFamily;
       terminal.clearTextureAtlas();
+      // Only this font changes the size of the cells, and a new size makes tmux draw everything again.
+      if (fontfaces.some((face) => face.family.includes(FONT) && face.weight === "400")) refit();
     };
     document.fonts.addEventListener("loadingdone", remeasure);
     // A page kept for the back button may return, with everything it knew.

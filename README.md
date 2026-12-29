@@ -70,4 +70,4 @@ just check      # everything a change has to pass
 
 MIT. turtty contains other people's work, whose licenses are in [licenses.txt](web/public/licenses.txt); every hub serves it, and Settings links to it. `scripts/build-notices` writes that file again after a dependency changes.
 
-`crates/hub-worker/vendor/webauthn-rs-core` is under MPL-2.0. The icon font comes from [Nerd Fonts](https://www.nerdfonts.com) 3.5.1 and combines [several icon sets](web/src/fonts/LICENSE); `scripts/build-fonts` recreates it. The interface is set in [Hanken Grotesk](https://github.com/marcologous/hanken-grotesk), under the SIL Open Font License.
+`crates/hub-worker/vendor/webauthn-rs-core` is under MPL-2.0. Terminals are set in CaskaydiaCove Nerd Font Mono from [Nerd Fonts](https://www.nerdfonts.com) 3.5.1, which combines Cascadia Code with [several icon sets](web/src/fonts/LICENSE); `scripts/build-fonts` recreates the files. The interface is set in [Hanken Grotesk](https://github.com/marcologous/hanken-grotesk), under the SIL Open Font License.
