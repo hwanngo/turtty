@@ -159,7 +159,7 @@ impl Service {
         };
         let mut environment = Vec::new();
         // Everything is found the same way as in the shell that installs.
-        for name in ["HOME", "PATH", "LANG", "TURTTY_LOG", "TMUX_TMPDIR"] {
+        for name in ["HOME", "PATH", "LANG", "TURTTY_LOG", "TMUX_TMPDIR", "XDG_CONFIG_HOME"] {
             if let Some(value) = std::env::var_os(name).or_else(|| default(name).map(Into::into)) {
                 environment.push((name, text(value)?));
             }

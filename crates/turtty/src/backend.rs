@@ -192,10 +192,11 @@ pub(crate) async fn run(command: Command) -> Result<String, BackendError> {
 
 async fn run_for(mut command: Command, limit: Duration) -> Result<String, BackendError> {
     command.kill_on_drop(true).stdin(std::process::Stdio::null());
+    let program = command.as_std().get_program().to_string_lossy().into_owned();
     let output = tokio::time::timeout(limit, command.output())
         .await
         .map_err(|_| BackendError::Failed("command timed out".into()))?
-        .map_err(|error| BackendError::Failed(format!("could not start command: {error}")))?;
+        .map_err(|error| BackendError::Failed(format!("could not start {program}: {error}")))?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {

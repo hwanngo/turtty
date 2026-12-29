@@ -1,7 +1,7 @@
 //! This machine's key for each hub it is paired with.
 
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, File, OpenOptions, TryLockError},
     io::{Read, Write},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
@@ -162,9 +162,13 @@ impl Identities {
     pub fn lock(&self, hub: &str) -> Result<File, IdentityError> {
         let path = self.path(hub).with_extension("lock");
         let file = OpenOptions::new().create(true).append(true).mode(0o600).open(&path);
-        let file = file.map_err(|error| IdentityError::Io(path, error))?;
-        file.try_lock().map_err(|_| IdentityError::InUse(hub.to_owned()))?;
-        Ok(file)
+        let file = file.map_err(|error| IdentityError::Io(path.clone(), error))?;
+        match file.try_lock() {
+            Ok(()) => Ok(file),
+            Err(TryLockError::WouldBlock) => Err(IdentityError::InUse(hub.to_owned())),
+            // Some network file systems have no locks.
+            Err(TryLockError::Error(error)) => Err(IdentityError::Io(path, error)),
+        }
     }
 }
 

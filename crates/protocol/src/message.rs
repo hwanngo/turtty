@@ -79,7 +79,10 @@ pub enum BrowserMessage {
         size: TermSize,
         resume: Option<Resume>,
     },
+    /// The connection is gone, and may come back.
     Detach,
+    /// The terminal was closed for good. Services older than this message ignore it.
+    Leave,
     Resize {
         size: TermSize,
     },
@@ -101,6 +104,7 @@ impl BrowserMessage {
             Self::ListSessions { .. }
             | Self::Attach { .. }
             | Self::Detach
+            | Self::Leave
             | Self::Ack { .. }
             | Self::SetVisible { .. } => Role::Viewer,
         }
@@ -112,7 +116,9 @@ impl BrowserMessage {
             | Self::CreateSession { request_id, .. }
             | Self::CloseSession { request_id, .. }
             | Self::Attach { request_id, .. } => Some(*request_id),
-            Self::Detach | Self::Resize { .. } | Self::Ack { .. } | Self::SetVisible { .. } => None,
+            Self::Detach | Self::Leave | Self::Resize { .. } | Self::Ack { .. } | Self::SetVisible { .. } => {
+                None
+            }
         }
     }
 }

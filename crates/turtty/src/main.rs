@@ -168,7 +168,7 @@ async fn run(cli: Cli) -> Result<(), Error> {
             Ok(())
         }
         Command::SetupCode { data_dir } => setup_code(data_dir).await,
-        Command::Status => status(&identities, &config_path),
+        Command::Status => status(&identities, &config_path).await,
         Command::Service { action } => {
             if nix::unistd::geteuid().is_root() {
                 return Err("install the service as the user whose sessions you want to reach".into());
@@ -317,7 +317,7 @@ fn connect_all(
     let mut any = false;
     for identity in paired {
         let lock = identities.lock(&identity.hub);
-        any |= lock.is_ok();
+        any |= !matches!(lock, Err(IdentityError::InUse(_)));
         let address = identity.hub.clone();
         tasks.spawn(connect_when_free(lock, identities.clone(), identity, address, config.clone()));
     }
@@ -592,19 +592,27 @@ async fn pair(identities: &Identities, hub: &str, code: &str) -> Result<(), Erro
     Ok(())
 }
 
-fn status(identities: &Identities, config_path: &std::path::Path) -> Result<(), Error> {
+async fn status(identities: &Identities, config_path: &std::path::Path) -> Result<(), Error> {
     let config = Config::load(config_path)?;
     println!("Configuration: {} (valid)", config_path.display());
     println!("Highest role allowed here: {:?}", config.max_role);
     for preset in config.backends.presets() {
         println!("Preset: {} ({})", preset.name, preset.backend);
     }
+    match config.backends.tmux.version().await {
+        Ok(version) => println!("tmux: {version}"),
+        Err(error) => println!("tmux: {error}"),
+    }
     let paired = identities.all()?;
     if paired.is_empty() {
         println!("Not paired with any hub");
     }
     for identity in paired {
-        let state = if identities.lock(&identity.hub).is_ok() { "not running" } else { "running" };
+        let state = match identities.lock(&identity.hub) {
+            Ok(_) => "not running".to_owned(),
+            Err(IdentityError::InUse(_)) => "running".to_owned(),
+            Err(error) => error.to_string(),
+        };
         println!("Hub: {} (service {state})", identity.hub);
     }
     Ok(())

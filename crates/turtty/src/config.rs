@@ -149,15 +149,38 @@ fn expand_home(directory: &str) -> Result<PathBuf, String> {
 /// by this service would die with it, so it gets a scope of its own.
 fn default_launcher() -> Vec<String> {
     if cfg!(target_os = "linux") && std::env::var_os("INVOCATION_ID").is_some() {
-        ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--"].map(str::to_owned).into()
+        let version = std::process::Command::new("systemd-run").arg("--version").output();
+        scope(&version.map(|output| String::from_utf8_lossy(&output.stdout).into_owned()).unwrap_or_default())
     } else {
         Vec::new()
     }
 }
 
+/// Later versions replace `${...}` in the command unless told not to; earlier ones refuse the option.
+fn scope(version: &str) -> Vec<String> {
+    let number = version.split_whitespace().nth(1).unwrap_or_default();
+    let number = number.split(|c: char| !c.is_ascii_digit()).next().unwrap_or_default();
+    let verbatim = number.parse().is_ok_and(|number: u32| number >= 254);
+    let options = ["systemd-run", "--user", "--scope", "--quiet", "--collect"].into_iter();
+    options.chain(verbatim.then_some("--expand-environment=no")).chain(["--"]).map(str::to_owned).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn systemd_leaves_commands_alone() {
+        for (version, words) in [
+            ("systemd 252 (252.39-1~deb12u1)", 6),
+            ("systemd 254~rc1 (x)", 7),
+            ("systemd 259.1-2 (259.1-2)\n+PAM", 7),
+            ("", 6),
+        ] {
+            let command = scope(version);
+            assert_eq!((command.len(), command.last().unwrap().as_str()), (words, "--"), "{version}");
+        }
+    }
 
     fn build(text: &str) -> Result<Config, String> {
         toml::from_str::<File>(text).map_err(|e| e.to_string())?.build()

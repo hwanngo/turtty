@@ -341,6 +341,10 @@ impl Engine {
                 });
             }
             BrowserMessage::Detach => self.detach(channel),
+            BrowserMessage::Leave => {
+                self.pending.remove(&channel);
+                self.attachments.retain(|a| a.channel() != Some(channel));
+            }
             BrowserMessage::Resize { size } => {
                 if let Some(attachment) = self.on_channel(channel)
                     && !attachment.follows_session

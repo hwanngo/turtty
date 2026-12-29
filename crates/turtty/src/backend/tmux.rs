@@ -6,6 +6,13 @@ use tokio::process::Command;
 use super::{AttachCommand, AttachPlan, BackendError, ClientState, RungWindow, run};
 
 const ID_PREFIX: &str = "tmux:";
+/// Versions look like `tmux 3.5a`. Others, such as `tmux master`, are assumed to be new.
+fn too_old(version: &str) -> bool {
+    let number = version.trim_start_matches(|c: char| !c.is_ascii_digit());
+    let mut parts = number.split(|c: char| !c.is_ascii_digit()).map_while(|part| part.parse::<u32>().ok());
+    parts.next().is_some_and(|major| (major, parts.next().unwrap_or(0)) < (3, 2))
+}
+
 /// tmux numbers sessions from `$0` again after its server restarts, so an ID also carries the
 /// creation time. Otherwise an old browser tab could open an unrelated session.
 ///
@@ -36,6 +43,17 @@ impl Tmux {
         // `-u` because a service often runs without a locale, and tmux would then mangle names.
         command.args(&self.server_args).arg("-u").env_remove("TMUX");
         command
+    }
+
+    /// What `tmux -V` says, or why this tmux cannot be used.
+    pub async fn version(&self) -> Result<String, BackendError> {
+        let mut command = Command::new(&self.program);
+        command.arg("-V");
+        let version = run(command).await?.trim().to_owned();
+        if too_old(&version) {
+            return Err(BackendError::Failed(format!("{version} is too old, turtty needs 3.2 or later")));
+        }
+        Ok(version)
     }
 
     pub async fn list(&self) -> Result<Vec<SessionInfo>, BackendError> {
@@ -226,6 +244,23 @@ fn parse_client(line: &str) -> Option<(u32, ClientState)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_versions_are_recognised() {
+        for good in ["tmux 3.2", "tmux 3.2a", "tmux 3.10", "tmux 4", "tmux next-3.6", "tmux master", ""] {
+            assert!(!too_old(good), "{good}");
+        }
+        for bad in ["tmux 3.1c", "tmux 2.9a", "tmux 3"] {
+            assert!(too_old(bad), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_missing_program_is_named() {
+        let tmux = Tmux { program: "no-such-tmux".into(), ..Tmux::default() };
+        let error = tmux.list().await.unwrap_err().to_string();
+        assert!(error.contains("could not start no-such-tmux"), "{error}");
+    }
 
     #[test]
     fn only_numeric_ids_reach_tmux() {

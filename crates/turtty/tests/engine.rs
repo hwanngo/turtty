@@ -302,6 +302,23 @@ async fn resets_when_the_resume_point_is_not_the_callers() {
 }
 
 #[tokio::test]
+async fn a_closed_terminal_leaves_at_once() {
+    let server = Server::new("leave");
+    let mut hub = Hub::connect(&server.engine(Limits::default(), Role::Operator)).await;
+    let session = server.id("work-long");
+    let clients = || server.tmux(&["list-clients"]).lines().count();
+    hub.attach(1, &session, None).await;
+    hub.attach(2, &session, None).await;
+    eventually("two clients", || clients() == 2).await;
+    hub.send(1, BrowserMessage::Leave).await;
+    // The hub says this once the connection has ended as well.
+    hub.send(1, BrowserMessage::Detach).await;
+    eventually("one client", || clients() == 1).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(clients(), 1, "the other terminal stays");
+}
+
+#[tokio::test]
 async fn viewers_watch_without_typing_resizing_or_managing() {
     let server = Server::new("viewer");
     let mut hub = Hub::connect(&server.engine(Limits::default(), Role::Operator)).await;
