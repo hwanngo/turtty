@@ -1,6 +1,12 @@
 import type { IUnicodeVersionProvider, Terminal } from "@xterm/xterm";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { matchTmuxWidths } from "./widths";
+
+// Where there is a `Buffer`, unlike in browsers, the addon reads its table from the start of the
+// memory that small buffers share. Without sharing, that is the right place.
+vi.hoisted(() => {
+  Buffer.poolSize = 0;
+});
 
 // Measured with tmux 3.8a.
 test.each([
