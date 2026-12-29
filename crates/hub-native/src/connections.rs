@@ -247,6 +247,10 @@ mod tests {
         written.unwrap();
 
         let started = tokio::time::Instant::now();
+        // Flushing succeeds at any time, and must not start the time again.
+        let write = tokio::time::timeout(STALLED / 2, hub.write_all(&[0; 1])).await;
+        assert!(write.is_err(), "nobody reads");
+        hub.flush().await.unwrap();
         let error = hub.write_all(&[0; 1]).await.unwrap_err();
         assert_eq!((error.kind(), started.elapsed().as_secs()), (io::ErrorKind::TimedOut, STALLED.as_secs()));
     }
