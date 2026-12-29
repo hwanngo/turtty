@@ -23,11 +23,11 @@ A small service on each Linux or macOS machine connects out to a hub you run you
 
 | | Cloudflare | Direct |
 | --- | --- | --- |
-| Reachable from | Anywhere | Your private network |
+| Reachable from | Anywhere | Your private network, or anywhere [through a tunnel](docs/setup.md#direct-with-cloudflare-tunnel) |
 | Runs on | A Worker, D1 and Durable Objects in your account | One binary with SQLite |
 | You need | A Cloudflare account | An HTTPS name, for example from Tailscale |
 
-Both offer the same features and pass the same test suite.
+Both offer the same features and pass the same test suite. Your machines connect outward to the hub, so they need no public address and no open port.
 
 ## Start
 

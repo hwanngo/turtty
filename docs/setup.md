@@ -2,6 +2,13 @@
 
 One hub serves many machines. Set up the hub first, create your account, then add machines.
 
+```text
+ browser ── HTTPS ──▶ hub ◀── HTTPS ── turtty agent + tmux   (laptop)
+                          ◀── HTTPS ── turtty agent + tmux   (server)
+```
+
+Browsers and machines both connect to the hub. A machine only connects outward: it needs no public address, no open port and no DNS record, and may be behind NAT. Only the hub needs a name.
+
 The hub machine and every machine you want to reach need the `turtty` program. The Cloudflare hub and the container do not. Choose one way:
 
 - **Homebrew**, on macOS or Linux: `brew install hwanngo/tap/turtty`. On Intel Macs, Homebrew has no ready-made tmux and compiles it, which can take most of an hour. If you already have tmux, an archive is faster.
@@ -14,21 +21,53 @@ On Windows, the program may work inside [WSL2](compatibility.md#windows), which 
 
 Passkeys are bound to the hub's address. Pick a name you will keep: after a change, everyone has to register again, and every machine has to be paired again. On each, run `turtty unpair <old address>` first, then remove its old entry in the web app.
 
+| You want | Choose |
+| --- | --- |
+| To reach your machines from anywhere, with no server of your own | [Cloudflare](#on-cloudflare) |
+| To stay on a private network | [Direct, with Tailscale](#direct-with-tailscale) or [your own certificate](#direct-with-your-own-certificate) |
+| To run the hub on a server that already has a proxy | [Direct, in a container](#direct-in-a-container) |
+| To run the hub at home and reach it from anywhere | [Direct, with Cloudflare Tunnel](#direct-with-cloudflare-tunnel) |
+
+A direct hub can be reached only while its machine is on. On the other hand, the accounts stay on that machine.
+
 ### On Cloudflare
 
-This needs the source.
+The hub runs entirely in your Cloudflare account. The Workers Free plan includes everything it uses, within [daily limits](https://developers.cloudflare.com/durable-objects/platform/pricing/).
 
-```sh
-just setup
-cd crates/hub-worker && pnpm exec wrangler login && cd ../..
-just cloudflare-setup
-```
+You deploy it once, from any computer with git, [rustup](https://rustup.rs), Node.js 24 or later, pnpm and [just](https://just.systems). It does not have to be one of the machines you want to reach.
 
-This creates a D1 database and a Worker, stores a random setup code as the secret `SETUP_CODE`, and prints the code. Open `https://<your worker>/#/join/<code>` and create the owner account.
+1. Get the source, and sign in to Cloudflare. `wrangler login` opens a browser:
 
-To use your own domain, set `PUBLIC_URL` in `crates/hub-worker/wrangler.toml` and add a [custom domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/) before you create the account.
+   ```sh
+   git clone https://github.com/hwanngo/turtty && cd turtty
+   just setup
+   (cd crates/hub-worker && pnpm exec wrangler login)
+   ```
 
-`wrangler.toml` now contains your database ID. It is not a secret, but it is specific to you.
+2. Decide on the address. Without further settings it is `https://turtty.<your subdomain>.workers.dev`. For a domain of your own, which has to be active in the same Cloudflare account, change `crates/hub-worker/wrangler.toml` now. Remove the `#` before `[vars]` and `PUBLIC_URL`, and add a route:
+
+   ```toml
+   [vars]
+   PUBLIC_URL = "https://terminal.example.com"
+
+   [[routes]]
+   pattern = "terminal.example.com"
+   custom_domain = true
+   ```
+
+   The domain belongs to the Worker, not to a machine. Cloudflare [creates the DNS record and the certificate](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/). If the name already has a CNAME record, delete that first.
+
+3. Deploy:
+
+   ```sh
+   just cloudflare-setup
+   ```
+
+   This creates a D1 database and stops to ask for its ID: copy the `database_id` it has just shown. Then it creates the Worker, stores a random setup code as the secret `SETUP_CODE`, and prints the code. The first time, it also compiles the build tool, which takes a few minutes.
+
+4. Open `https://<your hub>/#/join/<code>` and create the owner account.
+
+`wrangler.toml` now contains your database ID. It is not a secret, but it is specific to you. Keep the file: upgrades need it.
 
 ### Direct, with Tailscale
 
@@ -70,6 +109,33 @@ docker exec turtty turtty setup-code
 
 `just docker` builds the image from the source instead. It speaks plain HTTP and expects a proxy that provides HTTPS and passes WebSockets through. `GET /healthz` reports whether it is up.
 
+### Direct, with Cloudflare Tunnel
+
+[Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/) gives a hub at home a public address without an open port. You need a domain in your Cloudflare account, and `cloudflared` on the hub machine. Cloudflare can then read the traffic, as with the Cloudflare hub.
+
+```sh
+turtty service install serve --public-url https://hub.example.com \
+    --behind-proxy --client-address-header CF-Connecting-IP
+cloudflared tunnel login
+cloudflared tunnel create turtty
+cloudflared tunnel route dns turtty hub.example.com
+```
+
+Write `~/.cloudflared/config.yml`, with the ID that `create` has shown:
+
+```yaml
+tunnel: <tunnel ID>
+credentials-file: /home/you/.cloudflared/<tunnel ID>.json
+ingress:
+  - hostname: hub.example.com
+    service: http://localhost:7681
+  - service: http_status:404
+```
+
+Then start it with `cloudflared tunnel run turtty`, or [as a service](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/as-a-service/). The link for the owner account is in the same file as [with Tailscale](#direct-with-tailscale).
+
+For a hub in a container, set `TURTTY_CLIENT_ADDRESS_HEADER=CF-Connecting-IP` instead of the first command.
+
 ### Behind a proxy
 
 A hub that listens beyond `127.0.0.1` without a certificate needs `--behind-proxy`, which the image sets. It then sees one address for everyone, so all share [the limits against guessing](security.md#accounts). To give everyone limits of their own, name the header in which the proxy passes on the client's address:
@@ -102,6 +168,12 @@ On a machine that runs a hub, do not install `agent` as well: there is one servi
 `turtty service install` uses launchd on macOS and systemd on Linux. It can be repeated to change the options, and takes `HOME`, `PATH`, `LANG`, `TURTTY_LOG`, `TMUX_TMPDIR` and `XDG_CONFIG_HOME` from the shell it runs in. Without either, start `turtty agent` or `turtty serve` in your own way.
 
 On Linux, user services stop when you log out unless you run `loginctl enable-linger` once.
+
+### Containers
+
+To work in a container on a machine that is already paired, nothing has to be installed in it. Open a session on the machine and run `docker exec -it <container> sh` there.
+
+To make a container a machine of its own, it needs tmux, `turtty` from a Linux archive, and a user other than root. As that user, run `turtty pair` once, then `turtty agent` as a process of the container, since there is no systemd to install a service with. Keep `~/.config/turtty` in a volume: it holds the machine's key. Sessions end when the container stops. The `ghcr.io/hwanngo/turtty` image is only for hubs.
 
 ## 3. People
 
