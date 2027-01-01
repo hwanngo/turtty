@@ -10,7 +10,7 @@ COPY web/ ./
 RUN pnpm build
 
 # The release workflow builds for macOS with this same version.
-FROM rust:1.101.0-alpine@sha256:fe64528d8717657eee4fabfeebf47335ac9e4f3b942008276853e8e0adb12c09 AS build
+FROM rust:1.101.0-alpine@sha256:8d4d01b8a90fa378730b35ca7a07c6dae02c95a3b4ca5e4905807206f26ae997 AS build
 RUN apk add --no-cache build-base cmake perl
 WORKDIR /src
 # Dependencies first, against empty crates, so that this layer survives source changes.
